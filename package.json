@@ -1,0 +1,29 @@
+{
+  "name": "courrier",
+  "version": "0.1.0",
+  "description": "Courrier plugin development",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "lint": "eslint . && tsc -noEmit -skipLibCheck",
+    "lint:obsidian": "eslint --config obsidian-review.config.mjs src",
+    "test": "npm run test:compiled",
+    "test:direct": "node --test tests/*.test.js",
+    "test:compiled": "node -e \"require('node:fs').rmSync('.test-dist', { recursive: true, force: true })\" && tsc -p tsconfig.test.json && node scripts/prepare-test-obsidian-stub.mjs && node --test .test-dist/tests/*.test.js"
+  },
+  "keywords": [],
+  "author": "Halim Yalcin",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@typescript-eslint/parser": "^8.65.0",
+    "esbuild": "^0.28.1",
+    "eslint": "^10.8.0",
+    "eslint-plugin-obsidianmd": "^0.4.1",
+    "obsidian": "latest",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {}
+}

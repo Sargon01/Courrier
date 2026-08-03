@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+
+# Build output intermédiaire des tests compilés — régénéré à chaque run,
+# jamais committé.
+/main.js.map
+/.test-dist/
+
+# Éditeur/OS
+*.log
+.vscode/
+
+# Note : /main.js n'est PAS ignoré ici, contrairement au pattern habituel
+# des plugins Obsidian. Committé volontairement (build reproductible via
+# `npm run build`) pour permettre l'installation manuelle du plugin
+# directement depuis le dépôt, sans étape de build côté utilisateur.

@@ -1,0 +1,909 @@
+/* Courrier — feuille de style du plugin.
+ *
+ * Tout le CSS ici est chargé automatiquement par Obsidian via manifest.json
+ * (aucune injection dynamique en JavaScript — voir INVENTORY.md §13.1 :
+ * le bundle d'origine injectait un <style> en tête de document au chargement
+ * du plugin, ce que la revue communautaire déconseille). Sera peuplé au fil
+ * des lots de reconstruction (RECONSTRUCTION_PLAN.md), migré depuis
+ * COURRIER_STYLE dans reference/main.js.
+ */
+
+/* --- Panneau latéral principal (Lot 7, révisé au Lot 13) ---
+ *
+ * Fiche organisée en sections (Document / Expéditeur / Destinataire /
+ * Suivi / Actions — voir AUDIT-FIDELITE.md §Corrections), au lieu d'un
+ * simple résumé plat empilé dans une largeur trop étroite. Classes
+ * isolées sous `.courrier-panel-*` pour ne jamais entrer en collision
+ * avec le thème actif ou d'autres plugins — jamais calquées sur les
+ * couleurs d'un autre plugin du même auteur (Feuillets), uniquement sur
+ * les variables natives d'Obsidian (`--text-*`, `--background-*`,
+ * `--interactive-accent`), donc cohérentes en thème clair comme sombre. */
+
+.courrier-panel {
+  padding: 10px 14px 24px 14px;
+}
+
+.courrier-panel-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 16px 0;
+  font-size: var(--font-ui-small);
+}
+
+.courrier-panel-toolbar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.courrier-panel-section {
+  margin-bottom: 16px;
+}
+
+.courrier-panel-section-title {
+  font-size: var(--font-ui-smaller);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding-bottom: 4px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.courrier-panel-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.courrier-panel-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: var(--font-ui-small);
+  padding: 3px 0;
+}
+
+.courrier-panel-label {
+  color: var(--text-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.courrier-panel-value {
+  color: var(--text-normal);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.courrier-panel-field-textarea {
+  width: 100%;
+  min-height: 56px;
+  font-family: inherit;
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+  resize: vertical;
+  background: var(--background-primary-alt, var(--background-secondary));
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  color: var(--text-normal);
+}
+
+.courrier-panel-field-textarea:focus {
+  border-color: var(--interactive-accent);
+  box-shadow: none;
+}
+
+.courrier-panel-field-label {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin: 6px 0 2px 0;
+}
+
+.courrier-panel-field-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  padding: 4px 0;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+}
+
+.courrier-panel-field-input:focus {
+  border-bottom-color: var(--interactive-accent);
+  box-shadow: none;
+}
+
+.courrier-panel-missing {
+  background: rgba(224, 100, 80, 0.12);
+  color: var(--text-error, #e06450);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: var(--font-ui-smaller);
+  margin-bottom: 12px;
+}
+
+.courrier-panel-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Boutons sobres, transparents par défaut (Lot 14A, alignement de style
+ * avec Feuillets — voir AUDIT-FIDELITE.md) : seuls les boutons `mod-cta`
+ * (classe native Obsidian, ex. "Exporter en DOCX") gardent l'accent de
+ * couleur ; le reste reste discret jusqu'au survol, `box-shadow: none`
+ * pour ne jamais paraître "en relief". Jamais calqué sur les couleurs
+ * précises de Feuillets, seulement sur les mêmes variables natives
+ * d'Obsidian et la même sobriété. */
+.courrier-panel-btn {
+  width: 100%;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: none;
+}
+
+.courrier-panel-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.courrier-panel-global-actions {
+  margin-bottom: 14px;
+}
+
+/* "Nouveau courrier" : compact plutôt que pleine largeur — n'est pas
+ * l'action principale de la vue quand un courrier est déjà ouvert (Lot 13,
+ * problème constaté : "réduire la taille du bouton Nouveau courrier"). */
+.courrier-panel-global-actions .courrier-panel-btn {
+  width: auto;
+  padding: 4px 12px;
+  font-size: var(--font-ui-small);
+}
+
+/* --- Suivi statut / relance (Lot 10) --- */
+
+.courrier-panel-statut-select {
+  max-width: 60%;
+}
+
+.courrier-panel-relance {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-ui-small);
+  padding: 3px 0;
+}
+
+.courrier-panel-relance-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.courrier-panel-relance-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.courrier-panel-btn-small {
+  cursor: pointer;
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+
+.courrier-panel-btn-small:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+/* --- Recherche de contact pour expéditeur/destinataire (Lot 14A) --- */
+
+.courrier-panel-contact-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.courrier-panel-contact-search {
+  flex: 1;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  padding: 4px 0;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+}
+
+.courrier-panel-contact-search:focus {
+  border-bottom-color: var(--interactive-accent);
+  box-shadow: none;
+}
+
+.courrier-panel-contact-results {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 4px;
+}
+
+.courrier-panel-contact-result {
+  padding: 4px 6px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.courrier-panel-contact-result:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.courrier-panel-contact-update-row {
+  margin-top: 6px;
+}
+
+/* --- Formules d'appel / politesse (Lot 14A) --- */
+
+.courrier-panel-formules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.courrier-panel-formule-select {
+  width: 100%;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  padding: 3px 6px;
+  box-shadow: none;
+}
+
+/* --- Pièces jointes prévues (Lot 14C) --- */
+
+.courrier-panel-pj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+
+.courrier-panel-pj-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.courrier-panel-pj-name {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.courrier-panel-pj-name:hover {
+  text-decoration: underline;
+  color: var(--interactive-accent);
+}
+
+.courrier-panel-pj-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.courrier-panel-pj-add-row .courrier-panel-field-input {
+  flex: 1;
+}
+
+.courrier-panel-pj-locked {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: var(--font-ui-smaller);
+}
+
+/* --- Modale "Nouveau courrier" (Lot 8, src/modals/new-courrier-modal.ts) --- */
+
+.courrier-modal-title {
+  margin-top: 0;
+}
+
+.courrier-modal-error {
+  color: var(--text-error, #e06450);
+  font-size: var(--font-ui-small);
+  min-height: 1.2em;
+  margin: 8px 0;
+}
+
+/* Avertissement de complétude (Lot 13) — signale un champ requis manquant
+ * sans jamais bloquer la création (`validateBeforeExport` reste le seul
+ * point qui bloque réellement, à l'export). Couleur "attention" plutôt que
+ * "erreur" : moins alarmant que `.courrier-modal-error`, cohérent avec son
+ * caractère non bloquant. */
+.courrier-modal-warning {
+  color: var(--text-warning, #d68a3c);
+  background: rgba(214, 138, 60, 0.12);
+  border-radius: 4px;
+  font-size: var(--font-ui-small);
+  padding: 6px 8px;
+  margin: 8px 0;
+}
+
+.courrier-modal-warning:empty {
+  display: none;
+}
+
+/* --- Registre des courriers (Lot 9, src/views/courrier-registre-view.ts) --- */
+
+.courrier-registre {
+  padding: 8px 16px 32px 16px;
+}
+
+.courrier-registre-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.courrier-registre-search {
+  flex: 2;
+  min-width: 200px;
+}
+
+.courrier-registre-select {
+  flex: 1;
+  min-width: 120px;
+}
+
+.courrier-registre-btn {
+  cursor: pointer;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: none;
+}
+
+.courrier-registre-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.courrier-registre-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 24px 0;
+  text-align: center;
+}
+
+.courrier-registre-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-ui-small);
+}
+
+.courrier-registre-table th {
+  text-align: left;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.courrier-registre-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.courrier-registre-sortable:hover {
+  color: var(--text-normal);
+}
+
+.courrier-registre-table td {
+  padding: 6px;
+  border-bottom: 1px solid var(--background-modifier-border-focus);
+  vertical-align: middle;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.courrier-registre-row-late {
+  background: rgba(224, 100, 80, 0.08);
+}
+
+.courrier-registre-row-incomplete {
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.courrier-registre-open-btn {
+  cursor: pointer;
+  font-size: var(--font-ui-smaller);
+}
+
+/* --- Suivi statut / relance inline (Lot 10) --- */
+
+.courrier-registre-statut-select {
+  font-size: var(--font-ui-smaller);
+  max-width: 100%;
+}
+
+.courrier-registre-relance-editable {
+  cursor: pointer;
+}
+
+.courrier-registre-relance-editable:hover {
+  text-decoration: underline;
+}
+
+.courrier-registre-relance-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.courrier-registre-relance-input {
+  font-size: var(--font-ui-smaller);
+  max-width: 130px;
+}
+
+.courrier-registre-mini-btn {
+  cursor: pointer;
+  font-size: var(--font-ui-smaller);
+  padding: 0 4px;
+}
+
+/* --- Kanban des courriers (Lot 11, src/views/courrier-kanban-view.ts) --- */
+
+.courrier-kanban {
+  padding: 8px 16px 32px 16px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.courrier-kanban-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.courrier-kanban-btn {
+  cursor: pointer;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: none;
+}
+
+.courrier-kanban-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.courrier-kanban-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 24px 0;
+  text-align: center;
+}
+
+.courrier-kanban-board {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  flex: 1;
+  align-items: flex-start;
+}
+
+.courrier-kanban-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 260px;
+  background: var(--background-secondary);
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.courrier-kanban-column-header {
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.courrier-kanban-column-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  min-height: 60px;
+  overflow-y: auto;
+}
+
+.courrier-kanban-column-empty {
+  color: var(--text-faint);
+  font-style: italic;
+  font-size: var(--font-ui-smaller);
+  text-align: center;
+  padding: 12px 0;
+}
+
+.courrier-kanban-card {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  padding: 8px;
+  cursor: grab;
+  font-size: var(--font-ui-small);
+}
+
+.courrier-kanban-card-incomplete {
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.courrier-kanban-card-late {
+  border-color: var(--text-error, #e06450);
+}
+
+.courrier-kanban-card-destinataire {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.courrier-kanban-card-objet {
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.courrier-kanban-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.courrier-kanban-card-relance-late {
+  color: var(--text-error, #e06450);
+  font-weight: 600;
+}
+
+.courrier-kanban-card-path {
+  margin-top: 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.courrier-kanban-card-open-btn {
+  cursor: pointer;
+  font-size: var(--font-ui-smaller);
+  margin-top: 6px;
+}
+
+/* --- Impression / "Enregistrer en PDF" (Lot 6, src/export/print-view.ts) ---
+ *
+ * Le conteneur .courrier-print-area est injecté dans le document par
+ * printCourrier() juste avant window.print(), puis retiré au retour de
+ * l'événement standard "afterprint". Caché à l'écran en usage normal ;
+ * visible UNIQUEMENT en contexte d'impression, où il devient le seul
+ * contenu affiché (le reste de l'interface Obsidian est masqué).
+ *
+ * fontFamily/fontSize sont dynamiques (réglages utilisateur) : passés via
+ * les variables CSS --courrier-print-font-family/--courrier-print-font-size
+ * posées en style inline sur .courrier-print-page par buildPrintHtml()
+ * (Lot 6) — pas une réinjection de <style> global, juste des variables
+ * scoped à cet élément précis, seule façon propre de faire varier une
+ * feuille de style statique selon un réglage choisi par l'utilisatrice.
+ * La marge de page reste fixe (2cm) : la boîte de dialogue d'impression du
+ * système permet de toute façon à l'utilisatrice de l'ajuster elle-même. */
+
+.courrier-print-area {
+  /* `display:none` empêchait Chromium/Electron de calculer le contenu
+     avant `window.print()`. Hors écran, il reste invisible dans Obsidian
+     tout en étant réellement mis en page pour la boîte d'impression. */
+  display: block;
+  position: fixed;
+  left: -100000px;
+  top: 0;
+  width: 210mm;
+  pointer-events: none;
+}
+
+/* Lot 13 puis Lot 14A : impression réelle testée en dehors de Node — deux
+ * causes plausibles cumulées, corrigées ensemble :
+ *  1. la coquille applicative d'Obsidian pose `overflow: hidden` (et
+ *     souvent une hauteur figée) sur `html`/`body` pour son propre
+ *     agencement plein écran — neutralisé explicitement ci-dessous ;
+ *  2. la technique `display: none` posée sur "les frères directs de
+ *     .courrier-print-area" (essai du Lot 13) suppose que rien d'autre ne
+ *     dépend de la présence de ces frères dans l'arbre au moment de
+ *     l'impression, et que le conteneur reste bien un enfant direct de
+ *     `body` — fragile. La technique `visibility` ci-dessous est le motif
+ *     standard "n'imprimer qu'un seul élément" (le plus éprouvé,
+ *     fonctionne quelle que soit la profondeur d'imbrication) : tout est
+ *     rendu invisible SAUF `.courrier-print-area` et son contenu, qui est
+ *     ensuite repositionné en haut de la page — remplace entièrement
+ *     l'ancienne approche `display: none` sur les frères. */
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .courrier-print-area,
+  .courrier-print-area * {
+    visibility: visible !important;
+  }
+
+  .courrier-print-area {
+    display: block !important;
+    position: absolute !important;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: auto !important;
+  }
+
+  @page {
+    size: A4;
+    margin: 2cm;
+  }
+}
+
+.courrier-print-page {
+  font-family: var(--courrier-print-font-family, Garamond), serif;
+  font-size: var(--courrier-print-font-size, 11pt);
+  line-height: 1.3;
+  color: #000;
+  background: #fff;
+}
+
+.courrier-print-header-image {
+  display: block;
+  max-width: 6cm;
+  max-height: 3cm;
+  margin: 0 auto 0.5cm auto;
+}
+
+.courrier-print-mentions {
+  text-align: right;
+  font-weight: bold;
+  margin-bottom: 0.3cm;
+}
+
+.courrier-print-exp {
+  width: 50%;
+  float: left;
+}
+
+.courrier-print-dest {
+  width: 45%;
+  float: right;
+  padding-top: 3cm;
+  font-weight: bold;
+  text-align: right;
+}
+
+.courrier-print-clear {
+  clear: both;
+}
+
+.courrier-print-souscouvert {
+  margin-top: 0.3cm;
+}
+
+.courrier-print-date {
+  text-align: right;
+  margin-top: 1cm;
+  margin-bottom: 0.5cm;
+}
+
+.courrier-print-modeenvoi {
+  font-weight: bold;
+  margin-bottom: 0.3cm;
+}
+
+.courrier-print-meta {
+  margin-bottom: 1cm;
+}
+
+.courrier-print-body {
+  margin-bottom: 1cm;
+}
+
+.courrier-print-p {
+  margin-bottom: 0.5cm;
+}
+
+.courrier-print-justify {
+  text-align: justify;
+}
+
+.courrier-print-left {
+  text-align: left;
+}
+
+.courrier-print-alinea {
+  text-indent: 1cm;
+}
+
+.courrier-print-body ul,
+.courrier-print-body ol {
+  margin: 0 0 0.5cm 0;
+  padding-left: 1cm;
+}
+
+.courrier-print-body blockquote {
+  border-left: 3px solid #ccc;
+  margin: 0 0 0.5cm 0;
+  padding-left: 1cm;
+  font-style: italic;
+}
+
+.courrier-print-body h1,
+.courrier-print-body h2,
+.courrier-print-body h3,
+.courrier-print-body h4,
+.courrier-print-body h5,
+.courrier-print-body h6 {
+  margin-top: 0.5cm;
+  margin-bottom: 0.2cm;
+}
+
+.courrier-print-signature {
+  text-align: right;
+  margin-top: 1cm;
+}
+
+.courrier-print-signature-image {
+  display: block;
+  max-width: 5cm;
+  max-height: 3cm;
+  margin-left: auto;
+}
+
+.courrier-print-note-title {
+  text-align: center;
+  margin-bottom: 0.6cm;
+}
+
+/* --- Carnet d'adresses (Lot 12, src/views/courrier-contacts-view.ts) --- */
+
+.courrier-contacts {
+  padding: 8px 16px 32px 16px;
+}
+
+.courrier-contacts-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.courrier-contacts-btn {
+  cursor: pointer;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: none;
+}
+
+.courrier-contacts-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.courrier-contacts-search {
+  flex: 1;
+  min-width: 200px;
+}
+
+.courrier-contacts-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 24px 0;
+  text-align: center;
+}
+
+.courrier-contacts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.courrier-contacts-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  font-size: var(--font-ui-small);
+}
+
+.courrier-contacts-item-incomplete {
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.courrier-contacts-item-identity {
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+}
+
+.courrier-contacts-item-nom {
+  font-weight: 600;
+}
+
+.courrier-contacts-item-organisation {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.courrier-contacts-item-ville {
+  color: var(--text-muted);
+  flex: 1;
+}
+
+.courrier-contacts-item-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.courrier-contacts-item-btn {
+  cursor: pointer;
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+
+.courrier-contacts-item-btn-danger {
+  color: var(--text-error, #e06450);
+}
