@@ -43,7 +43,13 @@ async function ensureFolder(app: App, path: string): Promise<void> {
  * introuvable est simplement ignorée (silencieuse), jamais bloquante :
  * l'utilisatrice a pu cocher un document depuis supprimé entre la
  * détection et la confirmation. */
-async function copyPieceJointes(app: App, folderPath: string, baseName: string | null, sourcePaths: string[]): Promise<string[]> {
+async function copyPieceJointes(
+  app: App,
+  folderPath: string,
+  baseName: string | null,
+  sourcePaths: string[],
+  exportEditorialDocumentDocx?: NewCourrierInput["exportEditorialDocumentDocx"]
+): Promise<string[]> {
   if (sourcePaths.length === 0) return [];
 
   const destination = baseName ? resolveFolderPath(app, folderPath, `${baseName} - Pièces jointes`) : folderPath;
@@ -53,6 +59,11 @@ async function copyPieceJointes(app: App, folderPath: string, baseName: string |
   for (const sourcePath of sourcePaths) {
     const sourceFile = app.vault.getAbstractFileByPath(sourcePath);
     if (!(sourceFile instanceof TFile)) continue;
+    if (exportEditorialDocumentDocx && sourceFile.extension === "md") {
+      const exportedPath = await exportEditorialDocumentDocx(sourceFile.path, destination, sourceFile.basename);
+      if (exportedPath) copiedPaths.push(exportedPath);
+      continue;
+    }
     const targetPath = resolveExportPath(app, destination, sourceFile.basename, sourceFile.extension);
     await app.vault.copy(sourceFile, targetPath);
     copiedPaths.push(targetPath);
@@ -159,7 +170,7 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
     // copies, jamais les originaux dispersés dans le projet (voir
     // `copyPieceJointes`).
     const copiedPieceJointes = packageFolderPath
-      ? await copyPieceJointes(app, packageFolderPath, null, input.pieceJointes ?? [])
+      ? await copyPieceJointes(app, packageFolderPath, null, input.pieceJointes ?? [], input.exportEditorialDocumentDocx)
       : await copyPieceJointes(app, folderPath, baseName, input.pieceJointes ?? []);
     if (packageFolderPath && input.exportManuscritDocx) {
       const manuscriptPath = await input.exportManuscritDocx(packageFolderPath, `Manuscrit - ${input.submissionProjectName}`);

@@ -47,6 +47,23 @@ test("createSubmissionDraft : données absentes/undefined — échec propre, ne 
   assert.equal(result.success, false);
 });
 
+test("createSubmissionDraft : transmet exportEditorialDocumentDocx au préremplissage de la modale", async () => {
+  const { NewCourrierModal } = await import(modulePath("src/modals/new-courrier-modal.js"));
+  const host = createHost();
+  const exportEditorialDocumentDocx = async () => undefined;
+  let received;
+  const originalOpen = NewCourrierModal.prototype.open;
+  NewCourrierModal.prototype.open = function () {
+    received = this.exportEditorialDocumentDocx;
+  };
+  try {
+    assert.equal(createSubmissionDraft(host, { titre: "La Traversée", exportEditorialDocumentDocx }).success, true);
+    assert.equal(received, exportEditorialDocumentDocx);
+  } finally {
+    NewCourrierModal.prototype.open = originalOpen;
+  }
+});
+
 test("createSubmissionDraft : soumission bout-en-bout — la modale préremplie crée un courrier commercial complet et autonome", async () => {
   const { NewCourrierModal } = await import(modulePath("src/modals/new-courrier-modal.js"));
   const { FakeElement } = await import("./helpers/fake-dom.js");

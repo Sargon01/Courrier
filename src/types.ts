@@ -171,6 +171,13 @@ export interface NewCourrierInput {
   dateRelance?: string;
   /** Export direct fourni par Feuillets, exécuté une fois le paquet créé. */
   exportManuscritDocx?: (destinationFolderPath: string, suggestedBaseName: string) => Promise<string | undefined>;
+  /** Export d'un document éditorial Markdown individuel fourni par
+   * Feuillets, une fois le dossier du paquet de soumission créé. */
+  exportEditorialDocumentDocx?: (
+    sourceFilePath: string,
+    destinationFolderPath: string,
+    suggestedBaseName: string
+  ) => Promise<string | undefined>;
   /** Pièces jointes prévues (Lot 14C) — écrites dans `fm.pj` (liste, voir
    * `courrier-submission.ts`) si non vide. */
   pieceJointes?: string[];

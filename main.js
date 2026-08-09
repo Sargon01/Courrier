@@ -1064,7 +1064,7 @@ async function ensureFolder(app, path) {
     await app.vault.createFolder(path);
   }
 }
-async function copyPieceJointes(app, folderPath, baseName, sourcePaths) {
+async function copyPieceJointes(app, folderPath, baseName, sourcePaths, exportEditorialDocumentDocx) {
   if (sourcePaths.length === 0) return [];
   const destination = baseName ? resolveFolderPath(app, folderPath, `${baseName} - Pi\xE8ces jointes`) : folderPath;
   await ensureFolder(app, destination);
@@ -1072,6 +1072,11 @@ async function copyPieceJointes(app, folderPath, baseName, sourcePaths) {
   for (const sourcePath of sourcePaths) {
     const sourceFile = app.vault.getAbstractFileByPath(sourcePath);
     if (!(sourceFile instanceof import_obsidian7.TFile)) continue;
+    if (exportEditorialDocumentDocx && sourceFile.extension === "md") {
+      const exportedPath = await exportEditorialDocumentDocx(sourceFile.path, destination, sourceFile.basename);
+      if (exportedPath) copiedPaths.push(exportedPath);
+      continue;
+    }
     const targetPath = resolveExportPath(app, destination, sourceFile.basename, sourceFile.extension);
     await app.vault.copy(sourceFile, targetPath);
     copiedPaths.push(targetPath);
@@ -1132,7 +1137,7 @@ async function createNewCourrier(app, host, input) {
     await ensureFolder(app, folderPath);
     const baseName = input.submissionProjectName ? "Lettre" : input.title.trim() || input.objet.trim() || input.destinataire.trim() || `Courrier-${Date.now()}`;
     const path = resolveExportPath(app, folderPath, baseName, "md");
-    const copiedPieceJointes = packageFolderPath ? await copyPieceJointes(app, packageFolderPath, null, (_c = input.pieceJointes) != null ? _c : []) : await copyPieceJointes(app, folderPath, baseName, (_d = input.pieceJointes) != null ? _d : []);
+    const copiedPieceJointes = packageFolderPath ? await copyPieceJointes(app, packageFolderPath, null, (_c = input.pieceJointes) != null ? _c : [], input.exportEditorialDocumentDocx) : await copyPieceJointes(app, folderPath, baseName, (_d = input.pieceJointes) != null ? _d : []);
     if (packageFolderPath && input.exportManuscritDocx) {
       const manuscriptPath = await input.exportManuscritDocx(packageFolderPath, `Manuscrit - ${input.submissionProjectName}`);
       if (manuscriptPath && !copiedPieceJointes.includes(manuscriptPath)) copiedPieceJointes.unshift(manuscriptPath);
@@ -1302,6 +1307,7 @@ var NewCourrierModal = class extends import_obsidian9.Modal {
     this.submissionProjectName = prefill.submissionProjectName;
     this.modelOrigin = prefill.modelOrigin;
     this.exportManuscritDocx = prefill.exportManuscritDocx;
+    this.exportEditorialDocumentDocx = prefill.exportEditorialDocumentDocx;
     this.expediteur = buildExpediteurBlock(host.settings);
     this.date = (/* @__PURE__ */ new Date()).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
     const activeFile = app.workspace.getActiveFile();
@@ -1471,7 +1477,8 @@ var NewCourrierModal = class extends import_obsidian9.Modal {
       forceNewSubmission,
       modelOrigin: this.modelOrigin,
       dateRelance: this.dateRelance,
-      exportManuscritDocx: this.exportManuscritDocx
+      exportManuscritDocx: this.exportManuscritDocx,
+      exportEditorialDocumentDocx: this.exportEditorialDocumentDocx
     });
     if (!result.success) {
       if (result.existingPath) {
@@ -2867,7 +2874,8 @@ function createSubmissionDraft(host, data) {
     submissionProjectName: data.titre.trim(),
     modelOrigin: "Mod\xE8le int\xE9gr\xE9 par d\xE9faut",
     pieceJointes: data.pieceJointes,
-    exportManuscritDocx: data.exportManuscritDocx
+    exportManuscritDocx: data.exportManuscritDocx,
+    exportEditorialDocumentDocx: data.exportEditorialDocumentDocx
   }).open();
   return { success: true };
 }

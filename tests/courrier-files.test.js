@@ -169,6 +169,103 @@ test("createNewCourrier : deux pièces jointes sources de même nom — copiées
   assert.equal(app.vault.getAbstractFileByPath("Demande - Pièces jointes/Note-1.md").content, "Version B.");
 });
 
+function submissionInput(pieceJointes, extra = {}) {
+  return baseInput({
+    templateKey: "commercial",
+    title: "Soumission — Mon livre",
+    destinataire: "Éditions Test",
+    objet: "Soumission",
+    folderPath: "Roman/Edition/Soumissions",
+    submissionProjectName: "Mon livre",
+    pieceJointes,
+    ...extra,
+  });
+}
+
+test("createNewCourrier : un Markdown de soumission est exporté en DOCX, sans copie Markdown", async () => {
+  const synopsis = new TFile("Roman/Edition/Synopsis.md", "Résumé.");
+  const { app } = createFakeVault([synopsis]);
+  const calls = [];
+  const copies = [];
+  const originalCopy = app.vault.copy;
+  app.vault.copy = async (file, path) => { copies.push([file.path, path]); return originalCopy(file, path); };
+  const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path], {
+    exportEditorialDocumentDocx: async (...args) => { calls.push(args); return "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer/Synopsis.docx"; },
+  }));
+  const packagePath = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer";
+  assert.deepEqual(calls, [[synopsis.path, packagePath, "Synopsis"]]);
+  assert.deepEqual(copies, []);
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, [`${packagePath}/Synopsis.docx`]);
+});
+
+test("createNewCourrier : plusieurs Markdown de soumission sont tous délégués à Feuillets", async () => {
+  const files = ["Synopsis.md", "Biographie.md", "Note d'intention.md"].map((name) => new TFile(`Roman/Edition/${name}`, "Texte."));
+  const { app } = createFakeVault(files);
+  const calls = [];
+  const result = await createNewCourrier(app, createHost(), submissionInput(files.map((file) => file.path), {
+    exportEditorialDocumentDocx: async (source, destination, base) => { calls.push([source, destination, base]); return `${destination}/${base}.docx`; },
+  }));
+  const fm = extractFrontmatter(result.file.content);
+  assert.deepEqual(calls.map(([, , base]) => base), ["Synopsis", "Biographie", "Note d'intention"]);
+  assert.deepEqual(fm.pj.map((path) => path.split("/").pop()), ["Synopsis.docx", "Biographie.docx", "Note d'intention.docx"]);
+  assert.ok(fm.pj.every((path) => !path.endsWith(".md")));
+});
+
+test("createNewCourrier : PDF de soumission copié normalement, même avec l'export éditorial", async () => {
+  const pdf = new TFile("Roman/Edition/Document.pdf", "PDF");
+  const { app } = createFakeVault([pdf]);
+  let editorialCalls = 0;
+  const result = await createNewCourrier(app, createHost(), submissionInput([pdf.path], {
+    exportEditorialDocumentDocx: async () => { editorialCalls += 1; return undefined; },
+  }));
+  const packagePath = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer/Document.pdf";
+  assert.equal(editorialCalls, 0);
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, [packagePath]);
+  assert.ok(app.vault.getAbstractFileByPath(packagePath));
+});
+
+test("createNewCourrier : Markdown et PDF de soumission produisent les deux chemins finaux", async () => {
+  const synopsis = new TFile("Roman/Edition/Synopsis.md", "Résumé.");
+  const pdf = new TFile("Roman/Edition/Document.pdf", "PDF");
+  const { app } = createFakeVault([synopsis, pdf]);
+  const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path, pdf.path], {
+    exportEditorialDocumentDocx: async (_source, destination) => `${destination}/Synopsis.docx`,
+  }));
+  const packagePath = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer";
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, [`${packagePath}/Synopsis.docx`, `${packagePath}/Document.pdf`]);
+});
+
+test("createNewCourrier : sans callback éditorial, le Markdown de soumission conserve la copie historique", async () => {
+  const synopsis = new TFile("Roman/Edition/Synopsis.md", "Résumé.");
+  const { app } = createFakeVault([synopsis]);
+  const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path]));
+  const path = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer/Synopsis.md";
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, [path]);
+  assert.ok(app.vault.getAbstractFileByPath(path));
+});
+
+test("createNewCourrier : export éditorial absent de résultat n'ajoute aucun chemin et ne copie pas le Markdown", async () => {
+  const synopsis = new TFile("Roman/Edition/Synopsis.md", "Résumé.");
+  const { app } = createFakeVault([synopsis]);
+  const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path], { exportEditorialDocumentDocx: async () => undefined }));
+  assert.equal(result.success, true);
+  assert.equal(Object.hasOwn(extractFrontmatter(result.file.content), "pj"), false);
+  assert.equal(app.vault.getAbstractFileByPath("Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer/Synopsis.md"), null);
+});
+
+test("createNewCourrier : manuscrit et document éditorial sont joints sans doublon", async () => {
+  const synopsis = new TFile("Roman/Edition/Synopsis.md", "Résumé.");
+  const { app } = createFakeVault([synopsis]);
+  const calls = [];
+  const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path], {
+    exportManuscritDocx: async (destination, base) => { calls.push(["manuscrit", destination, base]); return `${destination}/Manuscrit - Mon livre.docx`; },
+    exportEditorialDocumentDocx: async (source, destination, base) => { calls.push(["editorial", source, destination, base]); return `${destination}/${base}.docx`; },
+  }));
+  const packagePath = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer";
+  assert.deepEqual(calls, [["editorial", synopsis.path, packagePath, "Synopsis"], ["manuscrit", packagePath, "Manuscrit - Mon livre"]]);
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, [`${packagePath}/Manuscrit - Mon livre.docx`, `${packagePath}/Synopsis.docx`]);
+});
+
 // --- frontmatter et corps ---
 
 test("createNewCourrier : frontmatter valide, uniquement les champs du contrat existant", async () => {

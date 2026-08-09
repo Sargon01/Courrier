@@ -34,6 +34,11 @@ export interface NewCourrierPrefill {
   /** Origine explicitement affichée lors de la préparation d'une soumission. */
   modelOrigin?: string;
   exportManuscritDocx?: (destinationFolderPath: string, suggestedBaseName: string) => Promise<string | undefined>;
+  exportEditorialDocumentDocx?: (
+    sourceFilePath: string,
+    destinationFolderPath: string,
+    suggestedBaseName: string
+  ) => Promise<string | undefined>;
 }
 
 class ExistingSubmissionModal extends Modal {
@@ -87,6 +92,7 @@ export class NewCourrierModal extends Modal {
   private submissionProjectName: string | undefined;
   private modelOrigin: string | undefined;
   private exportManuscritDocx: NewCourrierPrefill["exportManuscritDocx"];
+  private exportEditorialDocumentDocx: NewCourrierPrefill["exportEditorialDocumentDocx"];
   private submissionRecipientName = "";
   private dateRelance = "";
   private modelOriginEl: HTMLElement | null = null;
@@ -106,6 +112,7 @@ export class NewCourrierModal extends Modal {
     this.submissionProjectName = prefill.submissionProjectName;
     this.modelOrigin = prefill.modelOrigin;
     this.exportManuscritDocx = prefill.exportManuscritDocx;
+    this.exportEditorialDocumentDocx = prefill.exportEditorialDocumentDocx;
     // Préempli depuis l'identité d'expéditeur par défaut des réglages
     // (Lot 13, voir AUDIT-FIDELITE.md §Corrections) — librement modifiable
     // ensuite, jamais imposé.
@@ -322,6 +329,7 @@ export class NewCourrierModal extends Modal {
       modelOrigin: this.modelOrigin,
       dateRelance: this.dateRelance,
       exportManuscritDocx: this.exportManuscritDocx,
+      exportEditorialDocumentDocx: this.exportEditorialDocumentDocx,
     });
 
     if (!result.success) {

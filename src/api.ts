@@ -49,6 +49,13 @@ export interface SubmissionDraftData {
   /** Fonction fournie par Feuillets pour générer directement le manuscrit
    * dans le paquet une fois le destinataire connu. */
   exportManuscritDocx?: (destinationFolderPath: string, suggestedBaseName: string) => Promise<string | undefined>;
+  /** Fonction fournie par Feuillets pour exporter un document éditorial
+   * Markdown individuel directement dans le paquet de soumission. */
+  exportEditorialDocumentDocx?: (
+    sourceFilePath: string,
+    destinationFolderPath: string,
+    suggestedBaseName: string
+  ) => Promise<string | undefined>;
 }
 
 export type CreateSubmissionDraftResult = { success: true } | { success: false; message: string };
@@ -158,6 +165,7 @@ export function createSubmissionDraft(host: ChronoHost & { app: App }, data: Sub
     modelOrigin: "Modèle intégré par défaut",
     pieceJointes: data.pieceJointes,
     exportManuscritDocx: data.exportManuscritDocx,
+    exportEditorialDocumentDocx: data.exportEditorialDocumentDocx,
   }).open();
 
   return { success: true };
