@@ -2,6 +2,122 @@
  * (reference/main.js lignes 13-30). */
 export type TemplateKey = "administratif" | "commercial" | "particulier" | "note";
 
+export type LetterLocale = "fr-FR" | "en-GB" | "en-US" | "de-DE" | "es-ES" | "tr-TR";
+
+export interface LetterProfile {
+  locale: LetterLocale;
+  label: string;
+  country: string;
+  language: string;
+  defaultSubjectPrefix: string | null;
+  referencePrefix: string;
+  attachmentsPrefix: string;
+  handledByPrefix: string;
+  underCoverPrefix: string;
+  noteLabels: {
+    from: string;
+    to: string;
+    date: string;
+    subject: string;
+  };
+  salutations: readonly string[];
+  closings: readonly string[];
+}
+
+export type LetterLayoutId =
+  | "fr-zoned"
+  | "uk-block"
+  | "us-full-block"
+  | "din5008-form-b"
+  | "es-classic"
+  | "tr-official"
+  | "tr-block"
+  | "note";
+
+export type LetterLayoutBasis = "legacy" | "convention" | "standard" | "regulation";
+
+export interface LetterPageSize {
+  name: "A4" | "Letter";
+  widthMm: number;
+  heightMm: number;
+}
+
+export type LetterPageMargins =
+  | { mode: "legacy-uniform"; fallbackMm: number }
+  | { mode: "fixed"; topMm: number; rightMm: number; bottomMm: number; leftMm: number };
+
+export type LetterFontPolicy =
+  | { mode: "user" }
+  | { mode: "fixed"; family: string; sizePt: number };
+
+export interface LetterBodyLayout {
+  align: "template" | "left" | "both";
+  firstLineIndentMm: "template" | number;
+  paragraphGapMm: "template" | number;
+  blankLineBetweenParagraphs: "template" | boolean;
+}
+
+export interface LetterLayoutCommon {
+  id: LetterLayoutId;
+  label: string;
+  basis: LetterLayoutBasis;
+  basisLabel: string;
+  page: LetterPageSize;
+  margins: LetterPageMargins;
+  font: LetterFontPolicy;
+  body: LetterBodyLayout;
+}
+
+export interface ZonedLetterLayout extends LetterLayoutCommon {
+  family: "zoned";
+  sender: { widthMm: number; align: "left" | "right" };
+  recipient: { widthMm: number; topGapMm: number; align: "left" | "right"; bold: boolean };
+  date: { align: "left" | "right"; topGapMm: number };
+  signature: { align: "left" | "right"; topGapMm: number };
+}
+
+export type LetterBlockSection = "sender" | "date" | "recipient" | "subject" | "body" | "signature";
+
+export interface BlockLetterLayout extends LetterLayoutCommon {
+  family: "block";
+  sequence: readonly LetterBlockSection[];
+  sectionGapMm: number;
+  dateAlign: "left" | "right";
+  subjectAlign: "left" | "right";
+  signatureAlign: "left" | "right";
+}
+
+export interface Din5008LetterLayout extends LetterLayoutCommon {
+  family: "din5008";
+  addressField: { leftMm: number; topMm: number; widthMm: number; heightMm: number; addressStartTopMm: number };
+  informationBlock: { leftMm: number; topMm: number; widthMm: number };
+  subjectGapMm: number;
+  signatureAlign: "left" | "right";
+}
+
+export interface TurkishOfficialLetterLayout extends LetterLayoutCommon {
+  family: "tr-official";
+  headerAlign: "center";
+  metadataLayout: "number-left-date-right";
+  subjectAlign: "left";
+  recipientAlign: "center";
+  signatureAlign: "right";
+  footerContactRule: boolean;
+}
+
+export interface NoteLetterLayout extends LetterLayoutCommon {
+  family: "note";
+  titleAlign: "center";
+  metaAlign: "left";
+}
+
+export type LetterLayoutProfile =
+  | ZonedLetterLayout
+  | BlockLetterLayout
+  | Din5008LetterLayout
+  | TurkishOfficialLetterLayout
+  | NoteLetterLayout;
+
 /** Union des clés de champ utilisées à travers les 4 gabarits — port
  * fidèle des clés de FIELD_META (reference/main.js lignes 32-49). */
 export type FieldKey =
@@ -112,6 +228,10 @@ export interface DocxImage {
  * c'est ce qui permet à ce moteur de rester testable sans aucune API
  * Obsidian (voir RECONSTRUCTION_PLAN.md, Lot 4). */
 export interface DocxBuildData {
+  locale: LetterLocale;
+  profile: LetterProfile;
+  placeDateLine: string;
+  layout: LetterLayoutProfile;
   style: TemplateStyle;
   bodyRaw: string;
   expediteur: string;
@@ -141,6 +261,7 @@ export interface DocxBuildData {
  * `services/courrier-files.ts`, pour la logique de nettoyage/repli). */
 export interface NewCourrierInput {
   templateKey: TemplateKey;
+  locale?: LetterLocale;
   title: string;
   /** Bloc expéditeur (Lot 13) — préempli depuis l'identité par défaut des
    * réglages, librement modifiable. */

@@ -289,10 +289,28 @@ test("createNewCourrier : frontmatter valide, uniquement les champs du contrat e
   assert.ok(fm.updated);
   assert.ok(fm.ref, "référence auto-générée pour un gabarit qui en a besoin");
 
-  const knownKeys = ["modele", "objet", "destinataire", "suivi", "id", "created", "updated", "ref", "date"];
+  const knownKeys = ["modele", "locale", "objet", "destinataire", "suivi", "id", "created", "updated", "ref", "date"];
   for (const key of Object.keys(fm)) {
     assert.ok(knownKeys.includes(key), `clé YAML inattendue, hors contrat existant : ${key}`);
   }
+});
+
+test("createNewCourrier : sans locale, la frontmatter explicite fr-FR sans changer le TemplateKey", async () => {
+  const { app } = createFakeVault([]);
+  const result = await createNewCourrier(app, createHost(), baseInput({ templateKey: "commercial", title: "Demande" }));
+  const fm = extractFrontmatter(result.file.content);
+  assert.equal(fm.modele, "commercial");
+  assert.equal(fm.locale, "fr-FR");
+  assert.notEqual(fm.modele, "commercial-us");
+});
+
+test("createNewCourrier : locale en-US indépendante du type de courrier", async () => {
+  const { app } = createFakeVault([]);
+  const result = await createNewCourrier(app, createHost(), baseInput({ templateKey: "commercial", locale: "en-US", title: "Demande" }));
+  const fm = extractFrontmatter(result.file.content);
+  assert.equal(fm.modele, "commercial");
+  assert.equal(fm.locale, "en-US");
+  assert.notEqual(fm.modele, "en-US-commercial");
 });
 
 test("createNewCourrier : référence manuelle respectée si fournie (pas de génération automatique)", async () => {

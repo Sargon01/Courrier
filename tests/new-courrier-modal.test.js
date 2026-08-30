@@ -8,6 +8,8 @@ const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path
 const { Notice } = await import(isCompiledTest ? "obsidian" : compiledModule("node_modules/obsidian/index.js"));
 const { NewCourrierModal } = await import(modulePath("src/modals/new-courrier-modal.js"));
 const { TEMPLATES } = await import(modulePath("src/constants.js"));
+const { LETTER_LOCALES } = await import(modulePath("src/services/letter-locale.js"));
+const { LETTER_PROFILES, formatLetterDate } = await import(modulePath("src/services/letter-profiles.js"));
 const { extractFrontmatter, extractBody } = await import(modulePath("src/utils/frontmatter.js"));
 const { createFakeVault, TFile, TFolder } = await import("./helpers/fake-vault.js");
 const { FakeElement } = await import("./helpers/fake-dom.js");
@@ -47,7 +49,7 @@ test("NewCourrierModal : ouverture — tous les champs attendus sont présents",
   const { app, host } = createHost(null);
   const modal = openModal(app, host);
 
-  for (const name of ["Type de courrier", "Titre ou nom du fichier", "Destinataire", "Objet", "Date", "Référence (facultatif)", "Dossier de destination"]) {
+  for (const name of ["Type de courrier", "Pays / langue du courrier", "Titre ou nom du fichier", "Destinataire", "Objet", "Date", "Référence (facultatif)", "Dossier de destination"]) {
     findSetting(modal, name);
   }
 });
@@ -59,12 +61,73 @@ test("NewCourrierModal : valeur initiale du type — administratif", () => {
   assert.equal(dropdown.value, "administratif");
 });
 
+test("NewCourrierModal : le choix Pays / langue propose les six profils dans l'ordre", () => {
+  const { app, host } = createHost(null);
+  const modal = openModal(app, host);
+  const dropdown = findSetting(modal, "Pays / langue du courrier").controls[0];
+
+  assert.deepEqual(dropdown.options.map((option) => option.value), [...LETTER_LOCALES]);
+  assert.deepEqual(dropdown.options.map((option) => option.label), LETTER_LOCALES.map((locale) => LETTER_PROFILES[locale].label));
+  assert.equal(dropdown.value, "fr-FR");
+});
+
 test("NewCourrierModal : date préremplie avec la date du jour (même format que la création automatique)", () => {
   const { app, host } = createHost(null);
   const modal = openModal(app, host);
   const dateControl = findSetting(modal, "Date").controls[0];
-  const expected = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  const expected = formatLetterDate(new Date(), "fr-FR");
   assert.equal(dateControl.value, expected);
+});
+
+test("NewCourrierModal : la date suit la locale tant qu'elle n'est pas modifiée manuellement", () => {
+  const { app, host } = createHost(null);
+  const modal = openModal(app, host);
+  const locale = findSetting(modal, "Pays / langue du courrier").controls[0];
+  const date = findSetting(modal, "Date").controls[0];
+
+  locale.select("en-US");
+  assert.equal(date.value, formatLetterDate(new Date(), "en-US"));
+  locale.select("de-DE");
+  assert.equal(date.value, formatLetterDate(new Date(), "de-DE"));
+});
+
+test("NewCourrierModal : une date modifiée manuellement reste inchangée lors d'un changement de locale", () => {
+  const { app, host } = createHost(null);
+  const modal = openModal(app, host);
+  const locale = findSetting(modal, "Pays / langue du courrier").controls[0];
+  const date = findSetting(modal, "Date").controls[0];
+
+  date.change("Ma date spéciale");
+  locale.select("en-US");
+  locale.select("tr-TR");
+  assert.equal(date.value, "Ma date spéciale");
+});
+
+test("NewCourrierModal : le prefill de locale initialise le dropdown, la date et la création", async () => {
+  const { app, host } = createHost(null);
+  const modal = new NewCourrierModal(app, host, { locale: "tr-TR", title: "Courrier turc" });
+  modal.contentEl = new FakeElement();
+  modal.onOpen();
+
+  assert.equal(findSetting(modal, "Pays / langue du courrier").controls[0].value, "tr-TR");
+  assert.equal(findSetting(modal, "Date").controls[0].value, formatLetterDate(new Date(), "tr-TR"));
+  await withNotices(() => modal.submit());
+  const created = app.vault.getAbstractFileByPath("Courrier turc.md");
+  assert.equal(extractFrontmatter(created.content).locale, "tr-TR");
+  assert.equal(extractFrontmatter(created.content).modele, "administratif");
+});
+
+test("NewCourrierModal : submit transmet la locale séparément du type de courrier", async () => {
+  const { app, host } = createHost(null);
+  const modal = openModal(app, host);
+  findSetting(modal, "Pays / langue du courrier").controls[0].select("en-US");
+  findSetting(modal, "Type de courrier").controls[0].select("commercial");
+  findSetting(modal, "Titre ou nom du fichier").controls[0].change("Courrier commercial US");
+
+  await withNotices(() => modal.submit());
+  const frontmatter = extractFrontmatter(app.vault.getAbstractFileByPath("Courrier commercial US.md").content);
+  assert.equal(frontmatter.modele, "commercial");
+  assert.equal(frontmatter.locale, "en-US");
 });
 
 test("NewCourrierModal : dossier de destination préempli avec le dossier du fichier actif", () => {
@@ -229,6 +292,126 @@ test("NewCourrierModal : sélectionner un contact remplit le destinataire (nom, 
     "Jean Dupont\nMairie\n1 rue de la Mairie\n69000 Lyon"
   );
   assert.equal(modal.destinataire, destinataireControl.value);
+});
+
+test("NewCourrierModal : un contact sélectionné est reformatté avec la locale sans être relu", () => {
+  const contact = new TFile(
+    "Ressources/Contacts/Ada.md",
+    "---\nnom: Lovelace\nprenom: Ada\nadresse: 12 Computing Street\ncode_postal: 10001\nville: New York\nregion: NY\npays: USA\n---\n"
+  );
+  const { app, host } = createHostWithContacts([contact]);
+  const modal = openModal(app, host);
+  const locale = findSetting(modal, "Pays / langue du courrier").controls[0];
+  const contactDropdown = findSetting(modal, "Contact destinataire (facultatif)").controls[0];
+  const destination = findSetting(modal, "Destinataire").controls[0];
+
+  contactDropdown.select("Ressources/Contacts/Ada.md");
+  assert.match(destination.value, /10001 New York/);
+  locale.select("en-US");
+  assert.match(destination.value, /New York NY  10001/);
+  assert.equal(modal.submissionRecipientName, "Ada Lovelace");
+});
+
+test("NewCourrierModal : une modification manuelle du contact empêche tout reformatage", () => {
+  const contact = new TFile(
+    "Ressources/Contacts/Ada.md",
+    "---\nnom: Lovelace\nprenom: Ada\nadresse: 12 Computing Street\ncode_postal: 10001\nville: New York\nregion: NY\npays: USA\n---\n"
+  );
+  const { app, host } = createHostWithContacts([contact]);
+  const modal = openModal(app, host);
+  const locale = findSetting(modal, "Pays / langue du courrier").controls[0];
+  const contactDropdown = findSetting(modal, "Contact destinataire (facultatif)").controls[0];
+  const destination = findSetting(modal, "Destinataire").controls[0];
+
+  contactDropdown.select("Ressources/Contacts/Ada.md");
+  destination.change("Adresse corrigée manuellement");
+  locale.select("en-US");
+  assert.equal(destination.value, "Adresse corrigée manuellement");
+  assert.equal(modal.submissionRecipientName, "");
+});
+
+test("NewCourrierModal : la préférence locale valide du destinataire est présélectionnée", async () => {
+  const contact = new TFile(
+    "Ressources/Contacts/Mehmet.md",
+    "---\nnom: Yılmaz\nprenom: Mehmet\nadresse: Moda Cad. No: 10\ncode_postal: 34710\nville: Kadıköy\nregion: İstanbul\npays: Türkiye\nlocale_courrier: tr-TR\n---\n"
+  );
+  const { app, host } = createHostWithContacts([contact]);
+  const modal = openModal(app, host);
+  const locale = findSetting(modal, "Pays / langue du courrier").controls[0];
+  findSetting(modal, "Contact destinataire (facultatif)").controls[0].select("Ressources/Contacts/Mehmet.md");
+
+  assert.equal(locale.value, "tr-TR");
+  assert.match(findSetting(modal, "Destinataire").controls[0].value, /34710 Kadıköy \/ İstanbul/);
+  assert.match(findSetting(modal, "Date").controls[0].value, /Ağustos/);
+  findSetting(modal, "Titre ou nom du fichier").controls[0].change("Courrier Mehmet");
+  await withNotices(() => modal.submit());
+  assert.equal(extractFrontmatter(app.vault.getAbstractFileByPath("Courrier Mehmet.md").content).locale, "tr-TR");
+});
+
+test("NewCourrierModal : un choix manuel de locale reste prioritaire sur la préférence du destinataire", () => {
+  const contact = new TFile("Ressources/Contacts/Mehmet.md", "---\nnom: Yılmaz\nville: Kadıköy\nlocale_courrier: tr-TR\n---\n");
+  const { app, host } = createHostWithContacts([contact]);
+  const modal = openModal(app, host);
+  findSetting(modal, "Pays / langue du courrier").controls[0].select("en-GB");
+  findSetting(modal, "Contact destinataire (facultatif)").controls[0].select("Ressources/Contacts/Mehmet.md");
+  assert.equal(findSetting(modal, "Pays / langue du courrier").controls[0].value, "en-GB");
+  assert.match(findSetting(modal, "Destinataire").controls[0].value, /Kadıköy/);
+});
+
+test("NewCourrierModal : un prefill de locale reste prioritaire sur la préférence du destinataire", () => {
+  const contact = new TFile("Ressources/Contacts/Mehmet.md", "---\nnom: Yılmaz\nville: Kadıköy\nlocale_courrier: tr-TR\n---\n");
+  const { app, host } = createHostWithContacts([contact]);
+  const modal = new NewCourrierModal(app, host, { locale: "en-US" });
+  modal.contentEl = new FakeElement();
+  modal.onOpen();
+  findSetting(modal, "Contact destinataire (facultatif)").controls[0].select("Ressources/Contacts/Mehmet.md");
+  assert.equal(findSetting(modal, "Pays / langue du courrier").controls[0].value, "en-US");
+});
+
+test("NewCourrierModal : deux préférences destinataires successives remplacent la présélection", () => {
+  const first = new TFile("Ressources/Contacts/Mehmet.md", "---\nnom: Yılmaz\nlocale_courrier: tr-TR\n---\n");
+  const second = new TFile("Ressources/Contacts/Ada.md", "---\nnom: Lovelace\nlocale_courrier: en-US\n---\n");
+  const { app, host } = createHostWithContacts([first, second]);
+  const modal = openModal(app, host);
+  const locale = findSetting(modal, "Pays / langue du courrier").controls[0];
+  const contacts = findSetting(modal, "Contact destinataire (facultatif)").controls[0];
+  contacts.select("Ressources/Contacts/Mehmet.md");
+  assert.equal(locale.value, "tr-TR");
+  contacts.select("Ressources/Contacts/Ada.md");
+  assert.equal(locale.value, "en-US");
+});
+
+test("NewCourrierModal : une préférence absente ou invalide ne change pas la locale", () => {
+  const noPreference = new TFile("Ressources/Contacts/NoPreference.md", "---\nnom: Aucun\n---\n");
+  const invalid = new TFile("Ressources/Contacts/Invalid.md", "---\nnom: Invalide\nlocale_courrier: xx-XX\n---\n");
+  const { app, host } = createHostWithContacts([noPreference, invalid]);
+  const modal = openModal(app, host);
+  const locale = findSetting(modal, "Pays / langue du courrier").controls[0];
+  const contacts = findSetting(modal, "Contact destinataire (facultatif)").controls[0];
+  locale.select("en-US");
+  contacts.select("Ressources/Contacts/NoPreference.md");
+  assert.equal(locale.value, "en-US");
+  contacts.select("Ressources/Contacts/Invalid.md");
+  assert.equal(locale.value, "en-US");
+});
+
+test("NewCourrierModal : le contact expéditeur ne pilote jamais la locale", () => {
+  const contact = new TFile("Ressources/Contacts/Mehmet.md", "---\nnom: Yılmaz\nlocale_courrier: tr-TR\n---\n");
+  const { app, host } = createHostWithContacts([contact]);
+  const modal = openModal(app, host);
+  findSetting(modal, "Contact expéditeur (facultatif)").controls[0].select("Ressources/Contacts/Mehmet.md");
+  assert.equal(findSetting(modal, "Pays / langue du courrier").controls[0].value, "fr-FR");
+});
+
+test("NewCourrierModal : la date manuelle reste prioritaire sur la préférence du destinataire", () => {
+  const contact = new TFile("Ressources/Contacts/Mehmet.md", "---\nnom: Yılmaz\nlocale_courrier: tr-TR\n---\n");
+  const { app, host } = createHostWithContacts([contact]);
+  const modal = openModal(app, host);
+  const date = findSetting(modal, "Date").controls[0];
+  date.change("31/08/26 — départ");
+  findSetting(modal, "Contact destinataire (facultatif)").controls[0].select("Ressources/Contacts/Mehmet.md");
+  assert.equal(findSetting(modal, "Pays / langue du courrier").controls[0].value, "tr-TR");
+  assert.equal(date.value, "31/08/26 — départ");
 });
 
 test("NewCourrierModal : sélecteur de contact expéditeur (Lot 14) remplit le champ Expéditeur", () => {

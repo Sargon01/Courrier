@@ -71,6 +71,63 @@ test("ContactModal : 'Enregistrer' appelle onSave avec les valeurs saisies (rogn
   assert.equal(closed, true);
 });
 
+test("ContactModal : le champ region est généré par CONTACT_FIELDS et sa valeur est sauvegardée", async () => {
+  const { app } = createFakeVault([]);
+  let saved = null;
+  const modal = openModal(app, null, (contact) => { saved = contact; });
+  const region = findSetting(modal, "Région / État / Province / İl");
+  region.controls[0].change("  Île-de-France  ");
+  const saveBtn = modal.contentEl._settings.at(-1).controls.find((c) => c.text === "Enregistrer");
+  await saveBtn.click();
+  assert.equal(saved.region, "Île-de-France");
+});
+
+test("ContactModal : propose la préférence de langue avec les options des profils", () => {
+  const { app } = createFakeVault([]);
+  const modal = openModal(app, null, () => {});
+  const dropdown = findSetting(modal, "Langue de correspondance préférée").controls[0];
+
+  assert.deepEqual(dropdown.options.map((option) => option.value), ["", "fr-FR", "en-GB", "en-US", "de-DE", "es-ES", "tr-TR"]);
+  assert.deepEqual(dropdown.options.map((option) => option.label), [
+    "— aucune préférence —",
+    "France — français",
+    "Royaume-Uni — anglais",
+    "États-Unis — anglais",
+    "Allemagne — allemand",
+    "Espagne — espagnol",
+    "Turquie — turc",
+  ]);
+  assert.equal(dropdown.value, "");
+});
+
+test("ContactModal : enregistre et supprime la préférence de langue", async () => {
+  const { app } = createFakeVault([]);
+  let saved = null;
+  const modal = openModal(app, null, (contact) => { saved = contact; });
+  findSetting(modal, "Langue de correspondance préférée").controls[0].select("tr-TR");
+  await modal.contentEl._settings.at(-1).controls.find((control) => control.text === "Enregistrer").click();
+  assert.equal(saved.locale_courrier, "tr-TR");
+
+  saved = null;
+  const edit = openModal(app, { ...saved, locale_courrier: "tr-TR", _filePath: "Contacts/Mehmet.md" }, (contact) => { saved = contact; });
+  findSetting(edit, "Langue de correspondance préférée").controls[0].select("");
+  await edit.contentEl._settings.at(-1).controls.find((control) => control.text === "Enregistrer").click();
+  assert.ok(!("locale_courrier" in saved));
+});
+
+test("ContactModal : une préférence YAML inconnue est conservée si le dropdown reste intact", async () => {
+  const { app } = createFakeVault([]);
+  let saved = null;
+  const modal = openModal(app, { nom: "Yılmaz", locale_courrier: "xx-legacy", _filePath: "Contacts/Yilmaz.md" }, (contact) => { saved = contact; });
+  const dropdown = findSetting(modal, "Langue de correspondance préférée").controls[0];
+  findSetting(modal, "Téléphone").controls[0].change(" 0102030405 ");
+  await modal.contentEl._settings.at(-1).controls.find((control) => control.text === "Enregistrer").click();
+
+  assert.equal(dropdown.value, "");
+  assert.equal(saved.locale_courrier, "xx-legacy");
+  assert.equal(saved.telephone, "0102030405");
+});
+
 test("ContactModal : 'Annuler' ferme la modale sans appeler onSave", () => {
   const { app } = createFakeVault([]);
   let saveCalls = 0;

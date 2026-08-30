@@ -37,6 +37,19 @@ test("EditCourrierInfoModal : les 4 champs sont présents et préremplis", () =>
   assert.equal(findSetting(modal, "Signature").controls[0].value, "J. Dupont");
 });
 
+test("EditCourrierInfoModal : propose les six locales et initialise celle du courrier", () => {
+  const file = letterFile("Demande.md", "modele: administratif\nlocale: en-US\n");
+  const { app } = createFakeVault([file]);
+  const modal = openModal(app, file, { locale: "en-US" });
+  const control = findSetting(modal, "Pays / langue du courrier").controls[0];
+  assert.equal(control.value, "en-US");
+  assert.deepEqual(control.options.map((option) => option.value), ["fr-FR", "en-GB", "en-US", "de-DE", "es-ES", "tr-TR"]);
+  assert.deepEqual(control.options.map((option) => option.label), [
+    "France — français", "Royaume-Uni — anglais", "États-Unis — anglais",
+    "Allemagne — allemand", "Espagne — espagnol", "Turquie — turc",
+  ]);
+});
+
 test("EditCourrierInfoModal : enregistrer écrit les 4 champs dans le courrier", async () => {
   const file = letterFile("Demande.md", "modele: administratif\n");
   const { app } = createFakeVault([file]);
@@ -49,6 +62,23 @@ test("EditCourrierInfoModal : enregistrer écrit les 4 champs dans le courrier",
   const content = app.vault.getAbstractFileByPath("Demande.md").content;
   assert.match(content, /expediteur: Nouvel expéditeur/);
   assert.match(content, /lieu: Marseille/);
+});
+
+test("EditCourrierInfoModal : n'ajoute pas de locale sans interaction", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\n");
+  const { app } = createFakeVault([file]);
+  const modal = openModal(app, file, {});
+  await modal.save();
+  assert.doesNotMatch(file.content, /locale:/);
+});
+
+test("EditCourrierInfoModal : écrit uniquement la locale explicitement choisie", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\n");
+  const { app } = createFakeVault([file]);
+  const modal = openModal(app, file, {});
+  findSetting(modal, "Pays / langue du courrier").controls[0].select("de-DE");
+  await modal.save();
+  assert.match(file.content, /locale: de-DE/);
 });
 
 test("EditCourrierInfoModal : 'Enregistrer' ferme la modale", async () => {

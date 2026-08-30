@@ -1,6 +1,8 @@
 import { Modal, Setting, type App } from "obsidian";
 import { CONTACT_FIELDS } from "../constants.js";
-import type { Contact } from "../types.js";
+import { LETTER_LOCALES, isLetterLocale } from "../services/letter-locale.js";
+import { LETTER_PROFILES } from "../services/letter-profiles.js";
+import type { Contact, LetterLocale } from "../types.js";
 
 /** Modale de création/édition d'un contact (Lot 12) — port simplifié de
  * `ContactModal` (reference/main.js lignes 133-135, voir INVENTORY.md
@@ -13,11 +15,14 @@ import type { Contact } from "../types.js";
 export class ContactModal extends Modal {
   private contact: Contact;
   private onSave: (contact: Contact) => void | Promise<void>;
+  private localePreference: LetterLocale | "";
+  private localePreferenceTouched = false;
 
   constructor(app: App, contact: Contact | null, onSave: (contact: Contact) => void | Promise<void>) {
     super(app);
     this.contact = { ...(contact ?? {}) };
     this.onSave = onSave;
+    this.localePreference = isLetterLocale(this.contact.locale_courrier) ? this.contact.locale_courrier : "";
   }
 
   onOpen(): void {
@@ -35,6 +40,21 @@ export class ContactModal extends Modal {
       });
     }
 
+    new Setting(contentEl).setName("Langue de correspondance préférée").addDropdown((dropdown) => {
+      dropdown.addOption("", "— aucune préférence —");
+      for (const locale of LETTER_LOCALES) dropdown.addOption(locale, LETTER_PROFILES[locale].label);
+      dropdown.setValue(this.localePreference);
+      dropdown.onChange((value) => {
+        if (value === "") {
+          this.localePreference = "";
+          this.localePreferenceTouched = true;
+        } else if (isLetterLocale(value)) {
+          this.localePreference = value;
+          this.localePreferenceTouched = true;
+        }
+      });
+    });
+
     new Setting(contentEl)
       .addButton((btn) => btn.setButtonText("Annuler").onClick(() => this.close()))
       .addButton((btn) => btn.setButtonText("Enregistrer").setCta().onClick(() => this.submit()));
@@ -45,6 +65,10 @@ export class ContactModal extends Modal {
     for (const field of CONTACT_FIELDS) {
       const value = trimmed[field.key];
       if (typeof value === "string") trimmed[field.key] = value.trim();
+    }
+    if (this.localePreferenceTouched) {
+      if (this.localePreference) trimmed.locale_courrier = this.localePreference;
+      else delete trimmed.locale_courrier;
     }
     await this.onSave(trimmed);
     this.close();

@@ -9,6 +9,8 @@ const { Notice } = await import(isCompiledTest ? "obsidian" : compiledModule("no
 const { exportCourrierDocx, prepareExportData, loadDocxImage } = await import(modulePath("src/export/docx-export.js"));
 const { buildDocxBuffer } = await import(modulePath("src/export/docx-builder.js"));
 const { DEFAULT_SETTINGS } = await import(modulePath("src/types.js"));
+const { LETTER_PROFILES } = await import(modulePath("src/services/letter-profiles.js"));
+const { FR_ZONED_LAYOUT } = await import(modulePath("src/services/letter-layouts.js"));
 const { createFakeVault, TFile, TFolder } = await import("./helpers/fake-vault.js");
 const { readMiniZip } = await import("./helpers/read-minizip.js");
 
@@ -75,6 +77,35 @@ test("exportCourrierDocx : le document produit reflète bien les champs de la fr
   assert.ok(documentXml.includes("Monsieur le Maire"));
   assert.ok(documentXml.includes("Fait à Lyon"));
   assert.ok(documentXml.includes("Corps unique et identifiable"));
+});
+
+test("prepareExportData : locale absente conserve le profil français et la ligne lieu/date historique", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\nlieu: Volvic\ndate: 30 août 2026\n", "Corps.");
+  const { app } = createFakeVault([file]);
+  const data = await prepareExportData(app, settings(), file);
+  assert.equal(data.locale, "fr-FR");
+  assert.equal(data.profile.locale, "fr-FR");
+  assert.equal(data.dateStr, "30 août 2026");
+  assert.equal(data.placeDateLine, "Fait à Volvic, le 30 août 2026");
+});
+
+test("exportCourrierDocx : utilise réellement les libellés et la date du profil en-US", async () => {
+  const file = letterFile(
+    "Demande.md",
+    "modele: commercial\nlocale: en-US\nobjet: Request\nref: ABC-12\npj: document.pdf\nsuivi_par: Jane Doe\nlieu: New York\ndate: August 30, 2026\n",
+    "Re: John's request?"
+  );
+  const { app } = createFakeVault([file]);
+  const result = await exportCourrierDocx(app, settings(), file);
+  const written = app.vault.getAbstractFileByPath(result.path);
+  const documentXml = decode(readMiniZip(written.binaryContent), "word/document.xml");
+  assert.ok(documentXml.includes("Re: "));
+  assert.ok(documentXml.includes("Ref: "));
+  assert.ok(documentXml.includes("Enclosures: "));
+  assert.ok(documentXml.includes("Contact: Jane Doe"));
+  assert.ok(documentXml.includes("New York, August 30, 2026"));
+  assert.ok(documentXml.includes("John&apos;s request?"));
+  assert.ok(!documentXml.includes("Objet :"));
 });
 
 // --- pièces jointes (Lot 14C) : fm.pj en liste ---
@@ -318,6 +349,18 @@ test("prepareExportData : gabarit inconnu retombe sur administratif", async () =
   assert.equal(data.template.label, "Administratif officiel");
 });
 
+test("prepareExportData : résout les layouts selon la locale et le type", async () => {
+  const usFile = letterFile("US.md", "modele: commercial\nlocale: en-US\nobjet: Request\n", "Corps.");
+  const trFile = letterFile("TR.md", "modele: administratif\nlocale: tr-TR\nobjet: Başvuru\n", "Corps.");
+  const deNote = letterFile("Note.md", "modele: note\nlocale: de-DE\nobjet: Information\na: Service\n", "Corps.");
+  const { app } = createFakeVault([usFile, trFile, deNote]);
+  assert.equal((await prepareExportData(app, settings(), usFile)).profile.locale, "en-US");
+  assert.equal((await prepareExportData(app, settings(), usFile)).layout.id, "us-full-block");
+  assert.equal((await prepareExportData(app, settings(), trFile)).profile.locale, "tr-TR");
+  assert.equal((await prepareExportData(app, settings(), trFile)).layout.id, "tr-official");
+  assert.equal((await prepareExportData(app, settings(), deNote)).layout.id, "note");
+});
+
 // --- absence d'API Electron/Node/privées dans les modules du Lot 5 ---
 
 test("docx-export.ts / export-path.ts : aucune API Obsidian privée, Electron ou Node", async () => {
@@ -342,6 +385,10 @@ test("docx-export.ts / export-path.ts : aucune API Obsidian privée, Electron ou
 
 test("buildDocxBuffer (Lot 4) reste appelable seul, sans app Obsidian, avec les données préparées par ce lot", () => {
   const buffer = buildDocxBuffer({
+    locale: "fr-FR",
+    profile: LETTER_PROFILES["fr-FR"],
+    placeDateLine: "Fait à Ville, le 2 août 2026",
+    layout: FR_ZONED_LAYOUT,
     style: { alinea: true, align: "both", lineSpacing: 276, paraSpacingAfter: 0, bodyBlankLine: true },
     bodyRaw: "Corps de test.",
     expediteur: "Expéditeur",

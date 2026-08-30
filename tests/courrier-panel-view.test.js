@@ -137,6 +137,31 @@ test("CourrierPanelView : courrier valide — résumé lisible avec toutes les z
   assert.equal(destinataireField.value, "Monsieur le Maire");
 });
 
+test("CourrierPanelView : affiche la locale et les formules du profil du courrier", async () => {
+  const file = letterFile("US.md", "modele: commercial\nlocale: en-US\nobjet: Request\n", "Corps.");
+  const { view, contentEl } = createHarness({ activeFile: file });
+  await view.onOpen();
+
+  assert.ok(textsOf(contentEl).includes("États-Unis — anglais"));
+  const selects = allElements(contentEl).filter((el) => el.tag === "select");
+  const formulaOptions = selects.flatMap((select) => select.children.map((option) => option.text));
+  assert.ok(formulaOptions.includes("Dear Sir or Madam:"));
+  assert.ok(formulaOptions.includes("Sincerely,"));
+  assert.ok(!formulaOptions.includes("Madame, Monsieur,"));
+});
+
+test("CourrierPanelView : un courrier historique reste français dans le résumé et les formules", async () => {
+  const file = letterFile("Ancien.md", "modele: administratif\nobjet: Test\n", "Corps.");
+  const { view, contentEl } = createHarness({ activeFile: file });
+  await view.onOpen();
+
+  assert.ok(textsOf(contentEl).includes("France — français"));
+  const formulaOptions = allElements(contentEl)
+    .filter((el) => el.tag === "select")
+    .flatMap((select) => select.children.map((option) => option.text));
+  assert.ok(formulaOptions.includes("Madame, Monsieur,"));
+});
+
 test("CourrierPanelView : bloc relance toujours visible, avec ou sans relance active (Lot 10)", async () => {
   const withRelance = letterFile("A.md", "modele: administratif\nobjet: Test\nsuivi:\n  date_relance: 2026-09-01\n", "Corps.");
   const withoutRelance = letterFile("B.md", "modele: administratif\nobjet: Test\n", "Corps.");

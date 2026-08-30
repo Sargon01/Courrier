@@ -1,5 +1,8 @@
 import { buildBodyParagraphBlocks } from "./docx-builder.js";
-import type { DocxImage, TemplateStyle } from "../types.js";
+import { cleanLetterTypography } from "../utils/letter-typography.js";
+import { resolvePageGeometry, resolveZonedGeometry } from "./layout-geometry.js";
+import { resolveEffectiveBodyLayout, splitFirstLineBlock } from "./layout-runtime.js";
+import type { DocxImage, LetterLayoutProfile, LetterLocale, LetterProfile, TemplateStyle } from "../types.js";
 
 /** Échappement HTML des 5 caractères réservés. Écart assumé et volontaire
  * avec `exportCourrierPdf` (reference/main.js) : l'original insérait le
@@ -55,6 +58,11 @@ function imageTag(image: DocxImage | null, className: string): string {
  * de `buildBodyParagraphBlocks` (déjà exporté, réutilisé sans modification)
  * et `DocxImage`/`TemplateStyle` (types déjà partagés). */
 export interface PrintRenderData {
+  locale: LetterLocale;
+  profile: LetterProfile;
+  placeDateLine: string;
+  layout: LetterLayoutProfile;
+  marginDxa: string;
   style: TemplateStyle;
   bodyRaw: string;
   expediteur: string;
@@ -135,52 +143,104 @@ function blockToHtml(block: string, alinea: boolean, justify: boolean): string {
  * data URI). Testable entièrement sans navigateur ni coffre. */
 export function buildPrintHtml(data: PrintRenderData): string {
   const {
-    style, bodyRaw, expediteur, destinataire, lieu, dateStr, objet, ref, pj,
+    locale, profile, placeDateLine,
+    layout, marginDxa,
+    style, bodyRaw, expediteur, destinataire, objet, ref, pj,
     suiviPar, sousCouvert, modeEnvoi, mentions, signature, titreNote, de, a,
     signatureImage, headerImage,
   } = data;
 
-  const justify = style.align !== "left";
   const headerImg = imageTag(headerImage, "courrier-print-header-image");
   const sigImg = imageTag(signatureImage, "courrier-print-signature-image");
+  const pageGeometry = resolvePageGeometry(layout, marginDxa);
+  const bodyLayout = resolveEffectiveBodyLayout(layout, style);
+  const zonedGeometry = layout.family === "zoned" ? resolveZonedGeometry(layout, pageGeometry) : null;
+  const sectionGapMm = layout.family === "block" ? layout.sectionGapMm : 0;
+  const layoutVariables = layout.family === "din5008"
+    ? ` --courrier-page-left: ${pageGeometry.leftMm}mm; --courrier-page-top: ${pageGeometry.topMm}mm; --courrier-din-address-left: ${layout.addressField.leftMm}mm; --courrier-din-address-top: ${layout.addressField.topMm}mm; --courrier-din-address-width: ${layout.addressField.widthMm}mm; --courrier-din-address-height: ${layout.addressField.heightMm}mm; --courrier-din-address-start: ${layout.addressField.addressStartTopMm - layout.addressField.topMm}mm; --courrier-din-info-left: ${layout.informationBlock.leftMm}mm; --courrier-din-info-top: ${layout.informationBlock.topMm}mm; --courrier-din-info-width: ${layout.informationBlock.widthMm}mm; --courrier-din-flow-top: ${Math.max(layout.addressField.topMm + layout.addressField.heightMm, layout.informationBlock.topMm) + layout.subjectGapMm}mm;`
+    : "";
+  const blockVariables = layout.family === "block"
+    ? ` --courrier-block-date-align: ${layout.dateAlign}; --courrier-block-signature-align: ${layout.signatureAlign};`
+    : "";
+  const pageVariables = zonedGeometry && layout.family === "zoned"
+    ? ` style="--courrier-sender-width: ${zonedGeometry.senderWidthMm}mm; --courrier-recipient-width: ${zonedGeometry.recipientWidthMm}mm; --courrier-recipient-top-gap: ${layout.recipient.topGapMm}mm; --courrier-date-top-gap: ${layout.date.topGapMm}mm; --courrier-signature-top-gap: ${layout.signature.topGapMm}mm; --courrier-sender-align: ${layout.sender.align}; --courrier-recipient-align: ${layout.recipient.align}; --courrier-date-align: ${layout.date.align}; --courrier-signature-align: ${layout.signature.align}; --courrier-body-indent: ${bodyLayout.firstLineIndentMm}mm; --courrier-body-gap: ${bodyLayout.paragraphGapMm}mm; --courrier-section-gap: 0mm;"`
+    : ` style="--courrier-body-indent: ${bodyLayout.firstLineIndentMm}mm; --courrier-body-gap: ${bodyLayout.paragraphGapMm}mm; --courrier-section-gap: ${sectionGapMm}mm;${blockVariables}${layoutVariables}"`;
 
   const pjImprimable = String(pj).replace(/\[\[(.*?)(?:\|.*?)?\]\]/g, "$1").replace(/\|.*/g, "");
+  const subjectHtml = objet
+    ? profile.defaultSubjectPrefix
+      ? `<strong>${escapeHtml(profile.defaultSubjectPrefix)} </strong>${escapeHtml(objet)}`
+      : `<strong>${escapeHtml(objet)}</strong>`
+    : "";
 
   const bodyHtml = buildBodyParagraphBlocks(bodyRaw)
-    .map((block) => blockToHtml(block, style.alinea, justify))
+    .map((block) => blockToHtml(cleanLetterTypography(block, locale), bodyLayout.firstLineIndentMm > 0, bodyLayout.align === "both"))
     .join("");
 
   if (style.isNote) {
     return (
-      `<div class="courrier-print-page courrier-print-note">` +
+      `<div class="courrier-print-page courrier-print-note"${pageVariables}>` +
       headerImg +
       `<h1 class="courrier-print-note-title">${escapeHtml(titreNote)}</h1>` +
       `<div class="courrier-print-meta">` +
-      (de ? `<div><strong>DE :</strong> ${escapeHtml(de)}</div>` : "") +
-      (a ? `<div><strong>À :</strong> ${escapeHtml(a)}</div>` : "") +
-      `<div><strong>DATE :</strong> Fait à ${escapeHtml(lieu)}, ${escapeHtml(dateStr)}</div>` +
-      (objet ? `<div><strong>OBJET :</strong> ${escapeHtml(objet)}</div>` : "") +
+      (de ? `<div><strong>${escapeHtml(profile.noteLabels.from)}</strong> ${escapeHtml(de)}</div>` : "") +
+      (a ? `<div><strong>${escapeHtml(profile.noteLabels.to)}</strong> ${escapeHtml(a)}</div>` : "") +
+      `<div><strong>${escapeHtml(profile.noteLabels.date)}</strong> ${escapeHtml(placeDateLine)}</div>` +
+      (objet ? `<div><strong>${escapeHtml(profile.noteLabels.subject)}</strong> ${escapeHtml(objet)}</div>` : "") +
       `</div>` +
       `<div class="courrier-print-body">${bodyHtml}</div>` +
       `</div>`
     );
   }
 
+  if (layout.family === "block") {
+    const subject = [
+      sousCouvert ? `<div>${escapeHtml(profile.underCoverPrefix)}${escapeHtml(sousCouvert)}</div>` : "",
+      modeEnvoi ? `<div><strong>${escapeHtml(modeEnvoi)}</strong></div>` : "",
+      objet ? `<div><strong>${escapeHtml(profile.defaultSubjectPrefix ? `${profile.defaultSubjectPrefix} ` : "")}</strong>${escapeHtml(objet)}</div>` : "",
+      ref ? `<div>${escapeHtml(profile.referencePrefix)} ${escapeHtml(ref)}</div>` : "",
+      pjImprimable ? `<div>${escapeHtml(profile.attachmentsPrefix)} ${escapeHtml(pjImprimable)}</div>` : "",
+      suiviPar ? `<div>${escapeHtml(profile.handledByPrefix)} ${escapeHtml(suiviPar)}</div>` : "",
+    ].filter(Boolean).join("");
+    const sections: Record<string, string> = {
+      sender: expediteur ? `<div>${inlineMarkdownToHtml(escapeHtml(expediteur))}</div>` : "",
+      date: placeDateLine ? `<div class="courrier-print-block-date">${escapeHtml(placeDateLine)}</div>` : "",
+      recipient: destinataire ? `<div>${inlineMarkdownToHtml(escapeHtml(destinataire))}</div>` : "",
+      subject: subject ? `<div class="courrier-print-block-subject">${subject}</div>` : "",
+      body: bodyHtml ? `<div class="courrier-print-body">${bodyHtml}</div>` : "",
+      signature: signature || sigImg ? `<div class="courrier-print-block-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div>` : "",
+    };
+    const sequenceHtml = layout.sequence.map((section) => sections[section]).filter(Boolean).map((section, index) => index === 0 ? section : `<div class="courrier-print-section-gap"></div>${section}`).join("");
+    return `<div class="courrier-print-page courrier-print-block"${pageVariables}>${headerImg}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}${sequenceHtml}</div>`;
+  }
+
+  if (layout.family === "din5008") {
+    const din = `<div class="courrier-print-din-address">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div>` +
+      `<div class="courrier-print-din-information">${ref ? `<div>${escapeHtml(profile.referencePrefix)} ${escapeHtml(ref)}</div>` : ""}${suiviPar ? `<div>${escapeHtml(profile.handledByPrefix)} ${escapeHtml(suiviPar)}</div>` : ""}<div>${escapeHtml(placeDateLine)}</div>${pjImprimable ? `<div>${escapeHtml(profile.attachmentsPrefix)} ${escapeHtml(pjImprimable)}</div>` : ""}</div>`;
+    return `<div class="courrier-print-page courrier-print-din"${pageVariables}>${headerImg}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}<div class="courrier-print-din-sender">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div>${din}<div class="courrier-print-din-flow">${sousCouvert ? `<div>${escapeHtml(profile.underCoverPrefix)}${escapeHtml(sousCouvert)}</div>` : ""}${modeEnvoi ? `<div>${escapeHtml(modeEnvoi)}</div>` : ""}${objet ? `<div class="courrier-print-din-subject"><strong>${escapeHtml(objet)}</strong></div>` : ""}<div class="courrier-print-body">${bodyHtml}</div><div class="courrier-print-din-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div></div></div>`;
+  }
+
+  if (layout.family === "tr-official") {
+    const institution = splitFirstLineBlock(expediteur);
+    return `<div class="courrier-print-page courrier-print-tr-official"${pageVariables}>${headerImg}${institution.firstLine ? `<div class="courrier-print-tr-header">${escapeHtml(institution.firstLine)}</div>` : ""}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}<div class="courrier-print-tr-metadata"><span>${ref ? `${escapeHtml(profile.referencePrefix)} ${escapeHtml(ref)}` : ""}</span><span>${escapeHtml(placeDateLine)}</span></div>${objet ? `<div class="courrier-print-tr-subject"><strong>${escapeHtml(profile.defaultSubjectPrefix ?? "")} ${escapeHtml(objet)}</strong></div>` : ""}${destinataire ? `<div class="courrier-print-tr-recipient">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div>` : ""}<div class="courrier-print-body">${bodyHtml}</div><div class="courrier-print-tr-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div>${institution.remainingLines ? `<div class="courrier-print-tr-footer"><div>${escapeHtml(institution.remainingLines)}</div></div>` : ""}</div>`;
+  }
+
   return (
-    `<div class="courrier-print-page">` +
+    `<div class="courrier-print-page"${pageVariables}>` +
     headerImg +
     (mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : "") +
-    `<div class="courrier-print-exp">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div>` +
-    `<div class="courrier-print-dest">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div>` +
-    `<div class="courrier-print-clear"></div>` +
-    (sousCouvert ? `<div class="courrier-print-souscouvert">S/C de ${escapeHtml(sousCouvert)}</div>` : "") +
-    `<div class="courrier-print-date">Fait à ${escapeHtml(lieu)}, ${escapeHtml(dateStr)}</div>` +
+    (zonedGeometry
+      ? `<div class="courrier-print-zoned-addresses"><div class="courrier-print-zoned-exp courrier-print-exp">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div><div class="courrier-print-zoned-middle"></div><div class="courrier-print-zoned-dest courrier-print-dest">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div></div>`
+      : `<div class="courrier-print-exp">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div><div class="courrier-print-dest">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div><div class="courrier-print-clear"></div>`
+    ) +
+    (sousCouvert ? `<div class="courrier-print-souscouvert">${escapeHtml(profile.underCoverPrefix)}${escapeHtml(sousCouvert)}</div>` : "") +
+    `<div class="courrier-print-date">${escapeHtml(placeDateLine)}</div>` +
     (modeEnvoi ? `<div class="courrier-print-modeenvoi">${escapeHtml(modeEnvoi)}</div>` : "") +
     `<div class="courrier-print-meta">` +
-    (objet ? `<div><strong>Objet :</strong> ${escapeHtml(objet)}</div>` : "") +
-    (ref ? `<div><strong>Réf. :</strong> ${escapeHtml(ref)}</div>` : "") +
-    (pjImprimable ? `<div><strong>PJ :</strong> ${escapeHtml(pjImprimable)}</div>` : "") +
-    (suiviPar ? `<div>Dossier suivi par : ${escapeHtml(suiviPar)}</div>` : "") +
+    (subjectHtml ? `<div>${subjectHtml}</div>` : "") +
+    (ref ? `<div><strong>${escapeHtml(profile.referencePrefix)}</strong> ${escapeHtml(ref)}</div>` : "") +
+    (pjImprimable ? `<div><strong>${escapeHtml(profile.attachmentsPrefix)}</strong> ${escapeHtml(pjImprimable)}</div>` : "") +
+    (suiviPar ? `<div>${escapeHtml(profile.handledByPrefix)} ${escapeHtml(suiviPar)}</div>` : "") +
     `</div>` +
     `<div class="courrier-print-body">${bodyHtml}</div>` +
     `<div class="courrier-print-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div>` +

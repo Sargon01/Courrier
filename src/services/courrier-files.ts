@@ -4,6 +4,7 @@ import { extractBody } from "../utils/frontmatter.js";
 import { nextChronoRef, type ChronoHost } from "./chrono.js";
 import { resolveExportPath, resolveFolderPath, sanitizeFileBaseName } from "../export/export-path.js";
 import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
+import { resolveLetterLocale } from "./letter-locale.js";
 import type { CourrierFrontmatter, NewCourrierInput, TemplateKey } from "../types.js";
 
 export type CreateCourrierResult =
@@ -121,6 +122,7 @@ async function resolveTemplateBody(app: App, templatePath: string): Promise<stri
 export async function createNewCourrier(app: App, host: ChronoHost, input: NewCourrierInput): Promise<CreateCourrierResult> {
   try {
     const initialFolderPath = normalizeSafeVaultPath(input.folderPath);
+    const locale = resolveLetterLocale(input.locale);
     const templateKey: TemplateKey = input.templateKey in TEMPLATES ? input.templateKey : "administratif";
     const template = TEMPLATES[templateKey];
 
@@ -190,6 +192,7 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
 
     const fm: CourrierFrontmatter = {
       modele: templateKey,
+      locale,
       id: `crr-${Date.now()}`,
       date: input.date.trim() || today,
       objet: input.objet.trim(),

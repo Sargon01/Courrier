@@ -2,14 +2,17 @@ import { Notice, TFile, type App } from "obsidian";
 import { TEMPLATES } from "../constants.js";
 import { extractBody, extractFrontmatter, getSuiviField } from "../utils/frontmatter.js";
 import { replaceDynamicVars, type DynamicVarsContext } from "../utils/dynamic-vars.js";
-import { cleanFrenchTypography } from "../utils/french-typography.js";
+import { cleanLetterTypography } from "../utils/letter-typography.js";
 import { buildExpediteurBlock } from "../utils/expediteur.js";
 import { getPieceJointes } from "../services/courrier-submission.js";
 import { validateBeforeExport } from "../services/validation.js";
 import { buildDocxBuffer } from "./docx-builder.js";
 import { resolveExportPath } from "./export-path.js";
 import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
-import type { CourrierFrontmatter, CourrierSettings, DocxImage, LetterTemplate, TemplateKey } from "../types.js";
+import { formatLetterDate, formatPlaceDateLine, getLetterProfile } from "../services/letter-profiles.js";
+import { resolveLetterLocale } from "../services/letter-locale.js";
+import { getLetterLayout } from "../services/letter-layouts.js";
+import type { CourrierFrontmatter, CourrierSettings, DocxImage, LetterLayoutProfile, LetterLocale, LetterProfile, LetterTemplate, TemplateKey } from "../types.js";
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -30,6 +33,10 @@ function formatPieceJointes(fm: CourrierFrontmatter): string {
  * (voir `loadDocxImage` plus bas) — étape intermédiaire entre la lecture
  * du fichier et l'appel à `buildDocxBuffer` (Lot 4). */
 interface PreparedExportData {
+  locale: LetterLocale;
+  profile: LetterProfile;
+  placeDateLine: string;
+  layout: LetterLayoutProfile;
   fm: CourrierFrontmatter;
   template: LetterTemplate;
   bodyRaw: string;
@@ -55,14 +62,14 @@ interface PreparedExportData {
 /** Formate une valeur de champ multi-lignes (expéditeur, destinataire,
  * signature) — port fidèle de `formatText` (interne à `prepareExportData`
  * dans reference/main.js) : les tableaux sont joints ligne à ligne après
- * typographie individuelle, tout le reste passe par `cleanFrenchTypography`
+ * typographie individuelle, tout le reste passe par `cleanLetterTypography`
  * après coercition en chaîne. */
-function formatText(value: unknown): string {
+function formatText(value: unknown, locale: LetterLocale): string {
   if (!value) return "";
   if (Array.isArray(value)) {
-    return value.map((v) => cleanFrenchTypography(toStringSafe(v))).join("\n");
+    return value.map((v) => cleanLetterTypography(toStringSafe(v), locale)).join("\n");
   }
-  return cleanFrenchTypography(toStringSafe(value));
+  return cleanLetterTypography(toStringSafe(value), locale);
 }
 
 /** Coercition en chaîne sans `no-base-to-string` — narrowing réel pour les
@@ -97,6 +104,9 @@ export async function prepareExportData(app: App, settings: CourrierSettings, fi
 
   const modelKey: TemplateKey = typeof fm.modele === "string" && fm.modele in TEMPLATES ? (fm.modele as TemplateKey) : "administratif";
   const template = TEMPLATES[modelKey];
+  const locale = resolveLetterLocale(fm.locale);
+  const profile = getLetterProfile(locale);
+  const layout = getLetterLayout(locale, modelKey);
 
   const bodyExtracted = extractBody(rawContent);
 
@@ -122,34 +132,40 @@ export async function prepareExportData(app: App, settings: CourrierSettings, fi
   const bodyRaw = replaceDynamicVars(bodyExtracted, context);
 
   const dateField = asString(fm.date);
-  const defaultExpediteur = cleanFrenchTypography(buildExpediteurBlock(settings));
-  const expediteurText = formatText(fm.expediteur) || defaultExpediteur;
+  const defaultExpediteur = cleanLetterTypography(buildExpediteurBlock(settings), locale);
+  const expediteurText = formatText(fm.expediteur, locale) || defaultExpediteur;
+  const lieu = cleanLetterTypography(asString(fm.lieu) || settings.expediteurLieuSignature || "Hôtel de Ville", locale);
+  const dateStr = dateField ? cleanLetterTypography(dateField, locale) : formatLetterDate(new Date(), locale);
 
   return {
+    locale,
+    profile,
+    placeDateLine: formatPlaceDateLine(lieu, dateStr, locale),
+    layout,
     fm,
     template,
     bodyRaw,
     expediteur: expediteurText,
-    destinataire: formatText(fm.destinataire),
-    lieu: cleanFrenchTypography(asString(fm.lieu) || settings.expediteurLieuSignature || "Hôtel de Ville"),
-    dateStr: dateField ? `le ${cleanFrenchTypography(dateField)}` : `le ${new Date().toLocaleDateString("fr-FR")}`,
-    objet: cleanFrenchTypography(asString(fm.objet)),
-    ref: cleanFrenchTypography(asString(fm.ref) || asString(fm.reference)),
+    destinataire: formatText(fm.destinataire, locale),
+    lieu,
+    dateStr,
+    objet: cleanLetterTypography(asString(fm.objet), locale),
+    ref: cleanLetterTypography(asString(fm.ref) || asString(fm.reference), locale),
     // `fm.pj` est désormais une liste de chemins vault (Lot 14C, voir
     // `getPieceJointes`/`courrier-submission.ts`) plutôt qu'un texte libre
     // — affichée ici par noms de fichier, séparés par une virgule. Un
     // ancien courrier avec `pj` en simple chaîne reste lu tel quel
     // (`getPieceJointes` normalise les deux formes), fidèle à l'original
     // pour ce cas précis.
-    pj: cleanFrenchTypography(formatPieceJointes(fm) || asString(fm.pieces_jointes)),
-    suiviPar: cleanFrenchTypography(asString(fm.suivi_par)),
-    sousCouvert: cleanFrenchTypography(asString(fm.sous_couvert)),
-    modeEnvoi: cleanFrenchTypography(asString(getSuiviField(fm, "mode_envoi")) || asString(fm.mode_envoi)),
-    mentions: cleanFrenchTypography(asString(fm.mentions)),
-    signature: formatText(fm.signature) || expediteurText,
-    titreNote: cleanFrenchTypography(asString(fm.titre_note) || "NOTE DE SERVICE"),
-    de: cleanFrenchTypography(asString(fm.de)),
-    a: cleanFrenchTypography(asString(fm.a)),
+    pj: cleanLetterTypography(formatPieceJointes(fm) || asString(fm.pieces_jointes), locale),
+    suiviPar: cleanLetterTypography(asString(fm.suivi_par), locale),
+    sousCouvert: cleanLetterTypography(asString(fm.sous_couvert), locale),
+    modeEnvoi: cleanLetterTypography(asString(getSuiviField(fm, "mode_envoi")) || asString(fm.mode_envoi), locale),
+    mentions: cleanLetterTypography(asString(fm.mentions), locale),
+    signature: formatText(fm.signature, locale) || expediteurText,
+    titreNote: cleanLetterTypography(asString(fm.titre_note) || "NOTE DE SERVICE", locale),
+    de: cleanLetterTypography(asString(fm.de), locale),
+    a: cleanLetterTypography(asString(fm.a), locale),
     enTeteImage: asString(fm.en_tete_image) || settings.expediteurEnTeteImage,
     signatureImagePath: asString(fm.signature_image) || settings.expediteurSignatureImage,
   };
@@ -220,6 +236,10 @@ export async function exportCourrierDocx(app: App, settings: CourrierSettings, f
     ]);
 
     const buffer = buildDocxBuffer({
+      locale: data.locale,
+      profile: data.profile,
+      placeDateLine: data.placeDateLine,
+      layout: data.layout,
       style: data.template.style,
       bodyRaw: data.bodyRaw,
       expediteur: data.expediteur,

@@ -137,6 +137,7 @@ export const CONTACT_FIELDS: readonly ContactFieldMeta[] = [
   { key: "complement_adresse", label: "Complément d'adresse" },
   { key: "code_postal", label: "Code postal", required: true },
   { key: "ville", label: "Ville", required: true },
+  { key: "region", label: "Région / État / Province / İl" },
   { key: "pays", label: "Pays" },
   { key: "courriel", label: "Courriel" },
   { key: "telephone", label: "Téléphone" },

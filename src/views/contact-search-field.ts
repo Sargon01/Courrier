@@ -3,7 +3,8 @@ import { getContactsFromFolder, saveContactToFile, updateContactFile } from "../
 import { getSuiviField, setSuiviField, updateField } from "../utils/frontmatter.js";
 import { buildContactBlock, contactLabel } from "../utils/contact-format.js";
 import { ContactModal } from "../modals/contact-modal.js";
-import type { Contact, CourrierFrontmatter, CourrierSettings } from "../types.js";
+import { resolveLetterLocale } from "../services/letter-locale.js";
+import type { Contact, CourrierFrontmatter, CourrierSettings, LetterLocale } from "../types.js";
 
 /** Champ expéditeur/destinataire avec recherche de contact en direct
  * (Lot 14) — restaure `buildContactSearchBlock` de l'original
@@ -28,12 +29,14 @@ export class ContactSearchField {
   private textarea: HTMLTextAreaElement | null = null;
   private resultsEl: HTMLElement | null = null;
   private updateRowEl: HTMLElement | null = null;
+  private locale: LetterLocale;
 
-  constructor(app: App, file: TFile, settings: CourrierSettings, fieldKey: "expediteur" | "destinataire", fm: CourrierFrontmatter) {
+  constructor(app: App, file: TFile, settings: CourrierSettings, fieldKey: "expediteur" | "destinataire", fm: CourrierFrontmatter, localeValue?: unknown) {
     this.app = app;
     this.file = file;
     this.settings = settings;
     this.fieldKey = fieldKey;
+    this.locale = resolveLetterLocale(localeValue);
     const linked = getSuiviField(fm, `${fieldKey}_linked_path`);
     this.linkedPath = typeof linked === "string" ? linked : "";
   }
@@ -97,7 +100,7 @@ export class ContactSearchField {
    * seul — si le contact disparaît, le champ (déjà une copie de texte)
    * reste intact. */
   async pickContact(contact: Contact): Promise<void> {
-    const value = buildContactBlock(contact);
+    const value = buildContactBlock(contact, this.locale);
     if (this.textarea) this.textarea.value = value;
     await updateField(this.app, this.file, this.fieldKey, value);
     if (typeof contact._filePath === "string") {

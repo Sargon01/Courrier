@@ -5,7 +5,7 @@ const isCompiledTest = import.meta.url.includes("/.test-dist/");
 const compiledModule = (path) => new URL(`../.test-dist/${path}`, import.meta.url).href;
 const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path);
 
-const { TEMPLATES, FIELD_META, FORMULES_APPEL, FORMULES_POLITESSE, STATUTS } = await import(modulePath("src/constants.js"));
+const { TEMPLATES, FIELD_META, CONTACT_FIELDS, FORMULES_APPEL, FORMULES_POLITESSE, STATUTS } = await import(modulePath("src/constants.js"));
 
 test("TEMPLATES : les 4 gabarits et leurs clés sont conservés (voir INVENTORY.md §3)", () => {
   assert.deepEqual(Object.keys(TEMPLATES), ["administratif", "commercial", "particulier", "note"]);
@@ -36,4 +36,12 @@ test("FORMULES_APPEL et FORMULES_POLITESSE : nombre d'entrées fidèle à l'orig
 
 test("STATUTS : liste redéfinie au Lot 10 (écart assumé avec reference/main.js — voir constants.ts)", () => {
   assert.deepEqual(STATUTS, ["Brouillon", "À envoyer", "Envoyé", "En attente", "Répondu", "Classé"]);
+});
+
+test("CONTACT_FIELDS : region est facultatif entre ville et pays", () => {
+  const keys = CONTACT_FIELDS.map((field) => field.key);
+  assert.equal(keys.indexOf("region"), keys.indexOf("ville") + 1);
+  assert.equal(keys.indexOf("region"), keys.indexOf("pays") - 1);
+  assert.notEqual(CONTACT_FIELDS.find((field) => field.key === "region").required, true);
+  assert.deepEqual(CONTACT_FIELDS.filter((field) => field.required).map((field) => field.key), ["nom", "adresse", "code_postal", "ville"]);
 });

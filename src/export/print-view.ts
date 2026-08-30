@@ -3,7 +3,8 @@ import { loadDocxImage, prepareExportData } from "./docx-export.js";
 import { validateBeforeExport } from "../services/validation.js";
 import { buildPrintHtml } from "./print-render.js";
 import { buildStandalonePrintDocument } from "./print-document.js";
-import type { CourrierSettings } from "../types.js";
+import { resolveEffectiveLetterFont } from "./layout-runtime.js";
+import type { CourrierSettings, LetterLayoutProfile, LetterLocale } from "../types.js";
 
 /** Résultat de la vérification de disponibilité de l'impression — jamais
  * une exception : un appelant doit toujours pouvoir afficher `reason`
@@ -36,6 +37,8 @@ export function checkPrintAvailability(): PrintAvailability {
 export type PreparePrintResult = {
   success: true;
   html: string;
+  locale: LetterLocale;
+  layout: LetterLayoutProfile;
   recommendedFileName: string;
   destinationFolderPath: string;
 } | { success: false; message: string };
@@ -62,6 +65,11 @@ export async function preparePrintView(app: App, settings: CourrierSettings, fil
     ]);
 
     const html = buildPrintHtml({
+      locale: data.locale,
+      profile: data.profile,
+      placeDateLine: data.placeDateLine,
+      layout: data.layout,
+      marginDxa: settings.marginDxa,
       style: data.template.style,
       bodyRaw: data.bodyRaw,
       expediteur: data.expediteur,
@@ -91,6 +99,8 @@ export async function preparePrintView(app: App, settings: CourrierSettings, fil
     return {
       success: true,
       html,
+      locale: data.locale,
+      layout: data.layout,
       recommendedFileName,
       destinationFolderPath: typeof data.fm.dossier_a_envoyer === "string" ? data.fm.dossier_a_envoyer : (file.parent?.path || ""),
     };
@@ -261,7 +271,7 @@ export async function printCourrier(app: App, settings: CourrierSettings, file: 
     removeExistingPrintFrame(doc);
     const created = createPrintFrame(doc);
     frame = created.frame;
-    const standaloneHtml = buildStandalonePrintDocument(prepared.html);
+    const standaloneHtml = buildStandalonePrintDocument(prepared.html, prepared.layout, settings.marginDxa, prepared.locale);
     if (created.legacy) {
       frame.srcdoc = standaloneHtml;
       if (typeof win.print !== "function") throw new Error("La fenêtre d'impression de compatibilité ne fournit pas print().");
@@ -274,11 +284,9 @@ export async function printCourrier(app: App, settings: CourrierSettings, file: 
       frameWin = frame.contentWindow;
       if (!frameDoc || !frameWin) throw new Error("Le document autonome d'impression est indisponible.");
       if (typeof frameWin.print !== "function") throw new Error("La fenêtre autonome d'impression ne fournit pas print().");
-      const fontFamily = settings.fontFamily.trim() || "Garamond";
-      const parsedFontSize = Number.parseInt(settings.fontSize, 10);
-      const fontSizePt = `${parsedFontSize > 0 ? parsedFontSize / 2 : 11}pt`;
-      frameDoc.documentElement.style.setProperty("--courrier-print-font-family", fontFamily);
-      frameDoc.documentElement.style.setProperty("--courrier-print-font-size", fontSizePt);
+      const font = resolveEffectiveLetterFont(prepared.layout, settings.fontFamily, settings.fontSize);
+      frameDoc.documentElement.style.setProperty("--courrier-print-font-family", font.family);
+      frameDoc.documentElement.style.setProperty("--courrier-print-font-size", `${font.sizePt}pt`);
       await waitForPrintAssets(frameDoc, frameWin);
     }
 

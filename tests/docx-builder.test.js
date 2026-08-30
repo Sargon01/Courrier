@@ -7,6 +7,9 @@ const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path
 
 const { buildDocxBuffer, buildBodyParagraphBlocks } = await import(modulePath("src/export/docx-builder.js"));
 const { TEMPLATES } = await import(modulePath("src/constants.js"));
+const { LETTER_PROFILES } = await import(modulePath("src/services/letter-profiles.js"));
+const { FR_ZONED_LAYOUT, US_FULL_BLOCK_LAYOUT, DIN5008_FORM_B_LAYOUT, TR_OFFICIAL_LAYOUT } = await import(modulePath("src/services/letter-layouts.js"));
+const { mmToTwips, resolvePageGeometry } = await import(modulePath("src/export/layout-geometry.js"));
 const { readMiniZip } = await import("./helpers/read-minizip.js");
 const { assertWellFormedXml } = await import("./helpers/check-xml.js");
 
@@ -16,6 +19,10 @@ const REQUIRED_ENTRIES = ["[Content_Types].xml", "_rels/.rels", "word/document.x
  * défaut) — tous les champs texte de `DocxBuildData`, sans image. */
 function baseData(overrides = {}) {
   return {
+    locale: "fr-FR",
+    profile: LETTER_PROFILES["fr-FR"],
+    placeDateLine: "Fait à Ville, le 2 août 2026",
+    layout: FR_ZONED_LAYOUT,
     style: TEMPLATES.administratif.style,
     bodyRaw: "Madame, Monsieur,\n\nVeuillez trouver ci-joint ma demande.\n\nCordialement.",
     expediteur: "Camille Autrice\n12 rue des Lilas",
@@ -154,6 +161,74 @@ test("buildDocxBuffer : marges de page reflètent settings.marginDxa", () => {
   assert.ok(documentXml.includes('<w:pgMar w:top="1200" w:right="1200" w:bottom="1200" w:left="1200"'));
 });
 
+test("buildDocxBuffer : géométrie zonée française utilise une table sans bordure et les dimensions du profil", () => {
+  const documentXml = decode(readMiniZip(buildDocxBuffer(baseData())), "word/document.xml");
+  assert.ok(documentXml.includes('<w:pgSz w:w="11906" w:h="16838"/>'));
+  assert.ok(documentXml.includes('<w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417"'));
+  assert.ok(documentXml.includes("<w:tblBorders>"));
+  assert.ok(documentXml.includes('<w:top w:val="nil"/>'));
+  assert.ok(documentXml.includes(`<w:gridCol w:w="${mmToTwips(80)}"/>`));
+  assert.ok(documentXml.includes(`<w:gridCol w:w="${mmToTwips(76)}"/>`));
+  assert.ok(!documentXml.includes('w:left="5386"'));
+  assert.ok(documentXml.includes('w:before="1701"'), "écart vertical destinataire de 30 mm");
+  assert.ok(documentXml.includes('w:before="567"'), "écart vertical date/signature de 10 mm");
+  assert.ok(documentXml.includes('<w:jc w:val="right"/>'));
+});
+
+test("buildDocxBuffer : le layout US utilise Letter et l'ordre full block", () => {
+  const data = baseData({ layout: US_FULL_BLOCK_LAYOUT, profile: LETTER_PROFILES["en-US"], locale: "en-US", expediteur: "Sender", destinataire: "Recipient", placeDateLine: "New York, August 30, 2026", objet: "Request", signature: "Signature", bodyRaw: "Corps" });
+  const xml = decode(readMiniZip(buildDocxBuffer(data)), "word/document.xml");
+  assert.ok(xml.includes('<w:pgSz w:w="12240" w:h="15840"/>'));
+  assert.ok(xml.includes('<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"'));
+  assert.ok(!xml.includes("<w:tbl>"));
+  assert.ok(xml.indexOf("Sender") < xml.indexOf("New York"));
+  assert.ok(xml.indexOf("New York") < xml.indexOf("Recipient"));
+  assert.ok(xml.indexOf("Recipient") < xml.indexOf("Request"));
+  assert.ok(xml.indexOf("Request") < xml.indexOf("Corps"));
+  assert.ok(xml.indexOf("Corps") < xml.indexOf("Signature"));
+  assert.ok(!xml.includes('w:firstLine="567"'));
+});
+
+test("buildDocxBuffer : DIN 5008 positionne les zones depuis le profil", () => {
+  const data = baseData({ layout: DIN5008_FORM_B_LAYOUT, profile: LETTER_PROFILES["de-DE"], locale: "de-DE", expediteur: "John Smith", destinataire: "Max Mustermann", objet: "International layout test", ref: "ABC-12", pj: "dokument.pdf", signature: "Max" });
+  const xml = decode(readMiniZip(buildDocxBuffer(data)), "word/document.xml");
+  const pageGeometry = resolvePageGeometry(DIN5008_FORM_B_LAYOUT, data.marginDxa);
+  assert.doesNotMatch(xml, /<w:tblpPr/);
+  assert.ok(xml.includes('<w:tblLayout w:type="fixed"/>'));
+  assert.ok(xml.includes(`w:gridCol w:w="${mmToTwips(DIN5008_FORM_B_LAYOUT.addressField.widthMm)}"`));
+  assert.ok(xml.includes(`w:gridCol w:w="${mmToTwips(DIN5008_FORM_B_LAYOUT.informationBlock.leftMm - DIN5008_FORM_B_LAYOUT.addressField.leftMm - DIN5008_FORM_B_LAYOUT.addressField.widthMm)}"`));
+  assert.ok(xml.includes(`w:gridCol w:w="${mmToTwips(DIN5008_FORM_B_LAYOUT.informationBlock.widthMm)}"`));
+  assert.ok(xml.includes(`w:val="${mmToTwips(DIN5008_FORM_B_LAYOUT.addressField.topMm - pageGeometry.topMm)}" w:hRule="atLeast"`));
+  assert.ok(xml.includes(`w:val="${mmToTwips(DIN5008_FORM_B_LAYOUT.addressField.heightMm)}" w:hRule="atLeast"`));
+  assert.ok(xml.includes(`w:before="${mmToTwips(DIN5008_FORM_B_LAYOUT.addressField.addressStartTopMm - DIN5008_FORM_B_LAYOUT.addressField.topMm)}"`));
+  assert.ok(xml.includes(`w:before="${mmToTwips(DIN5008_FORM_B_LAYOUT.informationBlock.topMm - DIN5008_FORM_B_LAYOUT.addressField.topMm)}"`));
+  assert.ok(xml.includes("Zeichen:"));
+  assert.ok(xml.includes("Anlagen:"));
+  assert.ok(xml.includes("International layout test"));
+  assert.ok(!xml.includes("Betreff:"));
+  assert.ok(!xml.includes('w:left="5386"'));
+  assert.ok(xml.indexOf("</w:tbl>") < xml.indexOf("International layout test"));
+  assert.ok(xml.indexOf("John Smith") < xml.indexOf("Max Mustermann"));
+});
+
+test("buildDocxBuffer : le layout turc officiel applique police, métadonnées, corps et pied", () => {
+  const data = baseData({ layout: TR_OFFICIAL_LAYOUT, profile: LETTER_PROFILES["tr-TR"], locale: "tr-TR", expediteur: "Belediye Başkanlığı\nCumhuriyet Caddesi 1\n06000 Ankara", destinataire: "Sayın Mehmet Yılmaz", objet: "Başvuru", ref: "2026-003", placeDateLine: "Ankara, 30 Ağustos 2026", bodyRaw: "Başvurunuz incelenmiştir.\n\nİkinci paragraf kontrol amacıyla eklenmiştir.", signature: "Halim Yalçın" });
+  const xml = decode(readMiniZip(buildDocxBuffer(data)), "word/document.xml");
+  assert.ok(xml.includes('w:ascii="Times New Roman"'));
+  assert.ok(xml.includes('<w:sz w:val="24"/>'));
+  assert.ok(xml.includes("Sayı: 2026-003"));
+  assert.ok(xml.includes("Konu:"));
+  assert.ok(xml.includes('w:jc w:val="center"'));
+  assert.ok(xml.includes(`w:firstLine="${mmToTwips(12.5)}"`));
+  assert.ok(xml.includes('w:after="0"'));
+  assert.ok(xml.includes("Cumhuriyet Caddesi 1"));
+  assert.ok(xml.includes("06000 Ankara"));
+  const footerBorder = '<w:pBdr><w:top w:val="single" w:sz="4" w:space="1"/></w:pBdr></w:pPr></w:p>';
+  assert.ok(xml.includes(footerBorder));
+  assert.doesNotMatch(xml, /<w:pBdr><w:top[^>]*\/><\/w:pPr>/);
+  assert.ok(xml.indexOf("Halim Yalçın") < xml.indexOf("Cumhuriyet Caddesi 1"));
+});
+
 // --- caractères français et UTF-8 ---
 
 test("buildDocxBuffer : accents et ponctuation française préservés dans document.xml", () => {
@@ -170,6 +245,65 @@ test("buildDocxBuffer : caractères XML réservés dans le corps sont échappés
   assert.ok(documentXml.includes("&lt;"));
   assert.ok(documentXml.includes("&amp;"));
   assert.ok(documentXml.includes("&gt;"));
+});
+
+test("buildDocxBuffer : utilise les libellés et la date du profil en-US", () => {
+  const data = baseData({
+    locale: "en-US",
+    profile: LETTER_PROFILES["en-US"],
+    placeDateLine: "New York, August 30, 2026",
+    objet: "Request",
+    ref: "ABC-12",
+    pj: "document.pdf",
+    suiviPar: "Jane Doe",
+    bodyRaw: "Re: John's request?",
+  });
+  const documentXml = decode(readMiniZip(buildDocxBuffer(data)), "word/document.xml");
+  assert.ok(documentXml.includes("Re: "));
+  assert.ok(documentXml.includes("Request"));
+  assert.ok(documentXml.includes("Ref: "));
+  assert.ok(documentXml.includes("ABC-12"));
+  assert.ok(documentXml.includes("Enclosures: "));
+  assert.ok(documentXml.includes("document.pdf"));
+  assert.ok(documentXml.includes("Contact: Jane Doe"));
+  assert.ok(documentXml.includes("New York, August 30, 2026"));
+  assert.ok(documentXml.includes("John&apos;s request?"));
+  assert.ok(!documentXml.includes("John’s request?"));
+});
+
+test("buildDocxBuffer : le profil allemand supprime le préfixe de sujet français", () => {
+  const data = baseData({
+    locale: "de-DE",
+    profile: LETTER_PROFILES["de-DE"],
+    placeDateLine: "Berlin, 30. August 2026",
+    objet: "Antrag",
+    ref: "ABC-12",
+    pj: "dokument.pdf",
+    suiviPar: "Max Mustermann",
+  });
+  const documentXml = decode(readMiniZip(buildDocxBuffer(data)), "word/document.xml");
+  assert.ok(documentXml.includes("Antrag"));
+  assert.ok(!documentXml.includes("Betreff:"));
+  assert.ok(documentXml.includes("Zeichen: "));
+  assert.ok(documentXml.includes("Anlagen: "));
+  assert.ok(documentXml.includes("Kontakt: Max Mustermann"));
+  assert.ok(documentXml.includes("Berlin, 30. August 2026"));
+});
+
+test("buildDocxBuffer : une note utilise les labels du profil", () => {
+  const data = baseData({
+    locale: "en-US",
+    profile: LETTER_PROFILES["en-US"],
+    style: TEMPLATES.note.style,
+    placeDateLine: "New York, August 30, 2026",
+    de: "Service A",
+    a: "Service B",
+    objet: "Request",
+  });
+  const documentXml = decode(readMiniZip(buildDocxBuffer(data)), "word/document.xml");
+  for (const label of ["FROM:", "TO:", "DATE:", "SUBJECT:"]) {
+    assert.ok(documentXml.includes(label), `label ${label} absent`);
+  }
 });
 
 // --- document avec et sans image ---

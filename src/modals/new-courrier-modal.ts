@@ -3,10 +3,12 @@ import { FIELD_META, TEMPLATES } from "../constants.js";
 import { getTextTemplates } from "../services/templates-folder.js";
 import { createNewCourrier } from "../services/courrier-files.js";
 import { getContactsFromFolder } from "../services/contacts.js";
+import { isLetterLocale, LETTER_LOCALES, resolveLetterLocale } from "../services/letter-locale.js";
+import { LETTER_PROFILES, formatLetterDate } from "../services/letter-profiles.js";
 import { buildExpediteurBlock } from "../utils/expediteur.js";
 import { buildContactBlock, contactLabel, submissionRecipientLabel } from "../utils/contact-format.js";
 import type { ChronoHost } from "../services/chrono.js";
-import type { TemplateKey } from "../types.js";
+import type { Contact, LetterLocale, TemplateKey } from "../types.js";
 
 /** Préremplissage optionnel (Lot 14B) — utilisé par `createSubmissionDraft`
  * (`api.ts`) pour ouvrir la modale déjà prête pour une soumission
@@ -39,6 +41,7 @@ export interface NewCourrierPrefill {
     destinationFolderPath: string,
     suggestedBaseName: string
   ) => Promise<string | undefined>;
+  locale?: LetterLocale;
 }
 
 class ExistingSubmissionModal extends Modal {
@@ -79,6 +82,7 @@ class ExistingSubmissionModal extends Modal {
 export class NewCourrierModal extends Modal {
   private host: ChronoHost;
   private templateKey: TemplateKey;
+  private locale: LetterLocale;
   private title: string;
   private expediteur: string;
   private destinataire = "";
@@ -100,11 +104,21 @@ export class NewCourrierModal extends Modal {
   private warningEl: HTMLElement | null = null;
   private expediteurControl: { setValue(v: string): unknown } | null = null;
   private destinataireControl: { setValue(v: string): unknown } | null = null;
+  private localeControl: { setValue(v: string): unknown } | null = null;
+  private localeIsExplicit: boolean;
+  private dateControl: { setValue(v: string): unknown } | null = null;
+  private dateWasManuallyEdited = false;
+  private selectedExpediteurContact: Contact | null = null;
+  private generatedExpediteur = "";
+  private selectedDestinataireContact: Contact | null = null;
+  private generatedDestinataire = "";
 
   constructor(app: App, host: ChronoHost, prefill: NewCourrierPrefill = {}) {
     super(app);
     this.host = host;
     this.templateKey = prefill.templateKey ?? "administratif";
+    this.localeIsExplicit = isLetterLocale(prefill.locale);
+    this.locale = resolveLetterLocale(prefill.locale);
     this.title = prefill.title ?? "";
     this.objet = prefill.objet ?? "";
     this.initialBody = prefill.initialBody;
@@ -120,7 +134,7 @@ export class NewCourrierModal extends Modal {
     // Même format que la date auto-générée à la création (voir
     // `createNewCourrier`) — préremplie mais librement modifiable, FIELD_META
     // la déclare en simple champ texte, pas un sélecteur de date natif.
-    this.date = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+    this.date = formatLetterDate(new Date(), this.locale);
     // Dossier par défaut : celui du fichier actif, comme l'original
     // (`getActiveFile()?.parent?.path || ''`) — un point de départ
     // pratique, jamais imposé (le champ reste éditable).
@@ -146,6 +160,19 @@ export class NewCourrierModal extends Modal {
       });
     });
 
+    new Setting(contentEl).setName("Pays / langue du courrier").addDropdown((dd) => {
+      this.localeControl = dd;
+      for (const locale of LETTER_LOCALES) dd.addOption(locale, LETTER_PROFILES[locale].label);
+      dd.setValue(this.locale);
+      dd.onChange((value) => {
+        const locale = resolveLetterLocale(value);
+        if (locale !== this.locale) {
+          this.localeIsExplicit = true;
+          this.applyLocale(locale);
+        }
+      });
+    });
+
     new Setting(contentEl).setName("Titre ou nom du fichier").addText((text) => {
       text.setPlaceholder("Déduit de l'objet ou du destinataire si laissé vide");
       text.setValue(this.title);
@@ -159,6 +186,10 @@ export class NewCourrierModal extends Modal {
       text.setValue(this.expediteur);
       text.onChange((value) => {
         this.expediteur = value;
+        if (this.selectedExpediteurContact && value !== this.generatedExpediteur) {
+          this.selectedExpediteurContact = null;
+          this.generatedExpediteur = "";
+        }
       });
     });
 
@@ -181,7 +212,9 @@ export class NewCourrierModal extends Modal {
         dd.onChange((path) => {
           const chosen = contacts.find((c) => c._filePath === path);
           if (!chosen) return;
-          const value = buildContactBlock(chosen);
+          this.selectedExpediteurContact = chosen;
+          const value = buildContactBlock(chosen, this.locale);
+          this.generatedExpediteur = value;
           this.expediteur = value;
           this.expediteurControl?.setValue(value);
         });
@@ -192,6 +225,9 @@ export class NewCourrierModal extends Modal {
       this.destinataireControl = text;
       text.onChange((value) => {
         this.destinataire = value;
+        if (this.selectedDestinataireContact && value === this.generatedDestinataire) return;
+        this.selectedDestinataireContact = null;
+        this.generatedDestinataire = "";
         this.submissionRecipientName = "";
       });
     });
@@ -205,11 +241,14 @@ export class NewCourrierModal extends Modal {
         dd.onChange((path) => {
           const chosen = contacts.find((c) => c._filePath === path);
           if (!chosen) return;
+          this.applyRecipientLocalePreference(chosen);
           // Remplit le destinataire, mais ne crée aucun lien avec le
           // contact : la valeur est copiée une fois, librement modifiable
           // ensuite, et le courrier reste autonome si le contact disparaît
           // plus tard (contrainte explicite du Lot 12).
-          const value = buildContactBlock(chosen);
+          this.selectedDestinataireContact = chosen;
+          const value = buildContactBlock(chosen, this.locale);
+          this.generatedDestinataire = value;
           this.destinataire = value;
           this.submissionRecipientName = submissionRecipientLabel(chosen);
           this.destinataireControl?.setValue(value);
@@ -226,9 +265,12 @@ export class NewCourrierModal extends Modal {
     });
 
     new Setting(contentEl).setName("Date").addText((text) => {
+      this.dateControl = text;
       text.setValue(this.date);
       text.onChange((value) => {
+        const previous = this.date;
         this.date = value;
+        if (value !== previous) this.dateWasManuallyEdited = true;
       });
     });
 
@@ -308,11 +350,46 @@ export class NewCourrierModal extends Modal {
     this.warningEl.setText(missing.length > 0 ? `Ce courrier sera créé incomplet — champ(s) requis manquant(s) : ${missing.join(", ")}.` : "");
   }
 
+  private applyLocale(locale: LetterLocale): void {
+    if (this.locale === locale) return;
+    this.locale = locale;
+    this.localeControl?.setValue(locale);
+    if (!this.dateWasManuallyEdited) {
+      const newDate = formatLetterDate(new Date(), this.locale);
+      this.date = newDate;
+      this.dateControl?.setValue(newDate);
+    }
+    this.refreshSelectedExpediteurForLocale();
+    this.refreshSelectedDestinataireForLocale();
+  }
+
+  private applyRecipientLocalePreference(contact: Contact): void {
+    if (this.localeIsExplicit || !isLetterLocale(contact.locale_courrier)) return;
+    this.applyLocale(contact.locale_courrier);
+  }
+
+  private refreshSelectedExpediteurForLocale(): void {
+    if (!this.selectedExpediteurContact || this.expediteur !== this.generatedExpediteur) return;
+    const value = buildContactBlock(this.selectedExpediteurContact, this.locale);
+    this.generatedExpediteur = value;
+    this.expediteur = value;
+    this.expediteurControl?.setValue(value);
+  }
+
+  private refreshSelectedDestinataireForLocale(): void {
+    if (!this.selectedDestinataireContact || this.destinataire !== this.generatedDestinataire) return;
+    const value = buildContactBlock(this.selectedDestinataireContact, this.locale);
+    this.generatedDestinataire = value;
+    this.destinataire = value;
+    this.destinataireControl?.setValue(value);
+  }
+
   private async submit(forceNewSubmission = false): Promise<void> {
     this.errorEl?.setText("");
 
     const result = await createNewCourrier(this.app, this.host, {
       templateKey: this.templateKey,
+      locale: this.locale,
       title: this.title,
       expediteur: this.expediteur,
       destinataire: this.destinataire,

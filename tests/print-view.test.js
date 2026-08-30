@@ -170,6 +170,23 @@ test("preparePrintView : courrier valide produit un HTML avec les zones attendue
   assert.ok(result.html.includes("Corps du courrier"));
 });
 
+test("preparePrintView : utilise le même profil international que l'export DOCX", async () => {
+  const file = letterFile(
+    "Demande.md",
+    "modele: commercial\nlocale: en-US\nobjet: Request\nref: ABC-12\npj: document.pdf\nsuivi_par: Jane Doe\nlieu: New York\ndate: August 30, 2026\n",
+    "Re: John's request?"
+  );
+  const { app } = createFakeVault([file]);
+  const result = await preparePrintView(app, settings(), file);
+  assert.equal(result.success, true);
+  assert.ok(result.html.includes("Re:"));
+  assert.ok(result.html.includes("Ref:"));
+  assert.ok(result.html.includes("Enclosures:"));
+  assert.ok(result.html.includes("Contact: Jane Doe"));
+  assert.ok(result.html.includes("New York, August 30, 2026"));
+  assert.ok(result.html.includes("John&#39;s request?"));
+});
+
 test("preparePrintView : champ requis manquant bloque la préparation, aucun HTML produit", async () => {
   const file = letterFile("Demande.md", "modele: administratif\n", "Corps.");
   const { app } = createFakeVault([file]);
@@ -273,6 +290,17 @@ test("printCourrier : au moment de print(), seul le document iframe autonome est
   assert.match(stateAtPrint.srcdoc, /courrier-print-page/);
   assert.match(stateAtPrint.srcdoc, /Corps visible/);
   assert.equal(stateAtPrint.principalClassCount, 0);
+});
+
+test("printCourrier : le document autonome reçoit les marges historiques communes", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
+  const { app } = createFakeVault([file]);
+  const { doc, body } = createFakeDoc();
+  const { win } = createFakeWin();
+  await printCourrier(app, settings({ marginDxa: "1417" }), file, { doc, win });
+  const srcdoc = body.children[0].srcdoc;
+  assert.match(srcdoc, /@page \{ size: 210mm 297mm; margin: [\d.]+mm [\d.]+mm [\d.]+mm [\d.]+mm;/);
+  assert.ok(!srcdoc.includes("margin: 2cm"));
 });
 
 test("printCourrier : applique la typographie dynamique avec setCssProps", async () => {

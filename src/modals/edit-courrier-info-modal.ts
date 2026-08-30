@@ -1,6 +1,8 @@
 import { Modal, Setting, type App, type TFile } from "obsidian";
 import { updateField } from "../utils/frontmatter.js";
-import type { CourrierFrontmatter } from "../types.js";
+import { LETTER_LOCALES, isLetterLocale, resolveLetterLocale } from "../services/letter-locale.js";
+import { LETTER_PROFILES } from "../services/letter-profiles.js";
+import type { CourrierFrontmatter, LetterLocale } from "../types.js";
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -19,6 +21,8 @@ export class EditCourrierInfoModal extends Modal {
   private destinataire: string;
   private lieu: string;
   private signature: string;
+  private locale: LetterLocale;
+  private localeTouched = false;
 
   constructor(app: App, file: TFile, fm: CourrierFrontmatter) {
     super(app);
@@ -27,6 +31,7 @@ export class EditCourrierInfoModal extends Modal {
     this.destinataire = asString(fm.destinataire);
     this.lieu = asString(fm.lieu);
     this.signature = asString(fm.signature);
+    this.locale = resolveLetterLocale(fm.locale);
   }
 
   onOpen(): void {
@@ -62,6 +67,16 @@ export class EditCourrierInfoModal extends Modal {
       });
     });
 
+    new Setting(contentEl).setName("Pays / langue du courrier").addDropdown((dropdown) => {
+      for (const locale of LETTER_LOCALES) dropdown.addOption(locale, LETTER_PROFILES[locale].label);
+      dropdown.setValue(this.locale).onChange((value) => {
+        if (isLetterLocale(value)) {
+          this.locale = value;
+          this.localeTouched = true;
+        }
+      });
+    });
+
     new Setting(contentEl)
       .addButton((btn) => btn.setButtonText("Annuler").onClick(() => this.close()))
       .addButton((btn) => btn.setButtonText("Enregistrer").setCta().onClick(() => this.submit()));
@@ -80,6 +95,7 @@ export class EditCourrierInfoModal extends Modal {
     await updateField(this.app, this.file, "destinataire", this.destinataire);
     await updateField(this.app, this.file, "lieu", this.lieu);
     await updateField(this.app, this.file, "signature", this.signature);
+    if (this.localeTouched) await updateField(this.app, this.file, "locale", this.locale);
   }
 
   onClose(): void {

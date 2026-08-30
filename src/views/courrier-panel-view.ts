@@ -6,8 +6,9 @@ import { NewCourrierModal } from "../modals/new-courrier-modal.js";
 import { EditCourrierInfoModal } from "../modals/edit-courrier-info-modal.js";
 import { buildCourrierSummary } from "./courrier-summary.js";
 import { ContactSearchField } from "./contact-search-field.js";
-import { FORMULES_APPEL, FORMULES_POLITESSE, isKnownTemplateKey, STATUTS } from "../constants.js";
+import { isKnownTemplateKey, STATUTS } from "../constants.js";
 import { insertFormuleAppel, insertFormulePolitesse } from "../services/courrier-body.js";
+import { getLetterProfile } from "../services/letter-profiles.js";
 import { clearRelance, setRelance, updateStatut } from "../services/courrier-suivi.js";
 import { addPieceJointe, getPieceJointes, markSubmissionAsSent, removePieceJointe } from "../services/courrier-submission.js";
 import type { CourrierFrontmatter, CourrierSettings } from "../types.js";
@@ -160,6 +161,7 @@ export class CourrierPanelView extends ItemView {
   private renderSummary(container: HTMLElement, summary: ReturnType<typeof buildCourrierSummary>, fm: CourrierFrontmatter): void {
     const file = this.currentFile;
     if (!file) return;
+    const profile = getLetterProfile(fm.locale);
 
     const toolbar = container.createDiv({ cls: "courrier-panel-toolbar" });
     this.actionButton(toolbar, "courrier-panel-btn", "Ouvrir le courrier", () => this.openCurrentFile());
@@ -167,22 +169,23 @@ export class CourrierPanelView extends ItemView {
 
     this.renderSection(container, "Document", (body) => {
       this.summaryRow(body, "Type", summary.templateLabel);
+      this.summaryRow(body, "Pays / langue", profile.label);
       this.summaryRow(body, "Objet", summary.objet || "—");
       this.summaryRow(body, "Référence", summary.ref || "—");
       this.summaryRow(body, "Date", summary.date || "—");
       this.summaryRow(body, "Modèle Courrier", summary.modelOrigin);
-      this.renderFormulesRow(body, file);
+      this.renderFormulesRow(body, file, profile);
     });
 
     this.renderSection(container, "Expéditeur", (body) => {
-      this.expediteurField = new ContactSearchField(this.app, file, this.plugin.settings, "expediteur", fm);
+      this.expediteurField = new ContactSearchField(this.app, file, this.plugin.settings, "expediteur", fm, fm.locale);
       this.expediteurField.render(body, asString(fm.expediteur));
       this.renderTextField(body, "Lieu d'envoi", "lieu", asString(fm.lieu) || this.plugin.settings.expediteurLieuSignature);
       this.renderEditableField(body, "Signature", "signature", asString(fm.signature), 2);
     });
 
     this.renderSection(container, "Destinataire", (body) => {
-      this.destinataireField = new ContactSearchField(this.app, file, this.plugin.settings, "destinataire", fm);
+      this.destinataireField = new ContactSearchField(this.app, file, this.plugin.settings, "destinataire", fm, fm.locale);
       this.destinataireField.render(body, asString(fm.destinataire));
     });
 
@@ -315,12 +318,12 @@ export class CourrierPanelView extends ItemView {
    * `FORMULES_POLITESSE` (portées au Lot 1, jamais utilisées avant ce
    * lot). Deux sélecteurs qui se réinitialisent après chaque insertion —
    * pas un choix persistant, juste une action ponctuelle. */
-  private renderFormulesRow(container: HTMLElement, file: TFile): void {
+  private renderFormulesRow(container: HTMLElement, file: TFile, profile: ReturnType<typeof getLetterProfile>): void {
     const wrap = container.createDiv({ cls: "courrier-panel-formules" });
 
     const appelSelect = wrap.createEl("select", { cls: "courrier-panel-formule-select" });
     appelSelect.createEl("option", { value: "", text: "Formule d'appel…" });
-    for (const formule of FORMULES_APPEL) appelSelect.createEl("option", { value: formule, text: formule });
+    for (const formule of profile.salutations) appelSelect.createEl("option", { value: formule, text: formule });
     appelSelect.addEventListener("change", () => {
       if (!appelSelect.value) return;
       this.applyFormuleAppel(file, appelSelect.value)
@@ -332,7 +335,7 @@ export class CourrierPanelView extends ItemView {
 
     const politesseSelect = wrap.createEl("select", { cls: "courrier-panel-formule-select" });
     politesseSelect.createEl("option", { value: "", text: "Formule de politesse…" });
-    for (const formule of FORMULES_POLITESSE) politesseSelect.createEl("option", { value: formule, text: formule });
+    for (const formule of profile.closings) politesseSelect.createEl("option", { value: formule, text: formule });
     politesseSelect.addEventListener("change", () => {
       if (!politesseSelect.value) return;
       this.applyFormulePolitesse(file, politesseSelect.value)

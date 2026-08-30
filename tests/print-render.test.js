@@ -7,9 +7,16 @@ const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path
 
 const { buildPrintHtml } = await import(modulePath("src/export/print-render.js"));
 const { TEMPLATES } = await import(modulePath("src/constants.js"));
+const { LETTER_PROFILES } = await import(modulePath("src/services/letter-profiles.js"));
+const { FR_ZONED_LAYOUT, US_FULL_BLOCK_LAYOUT, DIN5008_FORM_B_LAYOUT, TR_OFFICIAL_LAYOUT } = await import(modulePath("src/services/letter-layouts.js"));
 
 function baseData(overrides = {}) {
   return {
+    locale: "fr-FR",
+    profile: LETTER_PROFILES["fr-FR"],
+    placeDateLine: "Fait à Ville, le 2 août 2026",
+    layout: FR_ZONED_LAYOUT,
+    marginDxa: "1417",
     style: TEMPLATES.administratif.style,
     bodyRaw: "Madame, Monsieur,\n\nVeuillez trouver ci-joint ma demande.\n\nCordialement.",
     expediteur: "Camille Autrice\n12 rue des Lilas",
@@ -45,6 +52,60 @@ test("buildPrintHtml : rendu d'un courrier valide, toutes les zones attendues pr
   assert.ok(html.includes("2026-001"), "référence");
   assert.ok(html.includes("Veuillez trouver ci-joint"), "corps");
   assert.ok(html.includes('class="courrier-print-signature"'), "zone signature");
+});
+
+test("buildPrintHtml : le profil en-US fournit les libellés, la date et la typographie du document", () => {
+  const html = buildPrintHtml(baseData({
+    locale: "en-US",
+    profile: LETTER_PROFILES["en-US"],
+    placeDateLine: "New York, August 30, 2026",
+    objet: "Request",
+    ref: "ABC-12",
+    pj: "document.pdf",
+    suiviPar: "Jane Doe",
+    bodyRaw: "Re: John's request?",
+  }));
+  assert.ok(html.includes("Re:"));
+  assert.ok(html.includes("Ref:"));
+  assert.ok(html.includes("Enclosures:"));
+  assert.ok(html.includes("Contact: Jane Doe"));
+  assert.ok(html.includes("New York, August 30, 2026"));
+  assert.ok(html.includes("John&#39;s request?"));
+  assert.ok(!html.includes("John’s request?"));
+});
+
+test("buildPrintHtml : les profils allemand, espagnol et turc fournissent leurs libellés", () => {
+  const cases = [
+    ["de-DE", "Berlin, 30. August 2026", ["Zeichen:", "Anlagen:", "Kontakt:"]],
+    ["es-ES", "Madrid, 30 de agosto de 2026", ["Asunto:", "Ref.:", "Adjuntos:"]],
+    ["tr-TR", "İstanbul, 30 Ağustos 2026", ["Konu:", "Sayı:", "Ek:", "İrtibat:"]],
+  ];
+  for (const [locale, placeDateLine, labels] of cases) {
+    const html = buildPrintHtml(baseData({
+      locale,
+      profile: LETTER_PROFILES[locale],
+      placeDateLine,
+      objet: "Request",
+      ref: "ABC-12",
+      pj: "document.pdf",
+      suiviPar: "Contact",
+    }));
+    for (const label of labels) assert.ok(html.includes(label), `${locale}: ${label} absent`);
+    assert.ok(html.includes(placeDateLine));
+  }
+});
+
+test("buildPrintHtml : une note utilise les labels du profil en-US", () => {
+  const html = buildPrintHtml(baseData({
+    locale: "en-US",
+    profile: LETTER_PROFILES["en-US"],
+    style: TEMPLATES.note.style,
+    placeDateLine: "New York, August 30, 2026",
+    de: "Service A",
+    a: "Service B",
+    objet: "Request",
+  }));
+  for (const label of ["FROM:", "TO:", "DATE:", "SUBJECT:"]) assert.ok(html.includes(label));
 });
 
 test("buildPrintHtml : fragment enraciné dans une seule page imprimable", () => {
@@ -120,11 +181,51 @@ test("buildPrintHtml : alinéa (première ligne) appliqué seulement si style.al
   assert.ok(!withoutAlinea.includes("courrier-print-alinea"));
 });
 
-test("buildPrintHtml : aucun style inline ni élément style dans le HTML", () => {
+test("buildPrintHtml : aucun style statique ni élément style dans le fragment HTML", () => {
   const html = buildPrintHtml(baseData());
-  assert.doesNotMatch(html, /\sstyle=/i);
   assert.doesNotMatch(html, /<style\b/i);
+  assert.match(html, /--courrier-sender-width: 80mm/);
   assert.match(html, /class="courrier-print-page"/);
+});
+
+test("buildPrintHtml : la géométrie zonée vient du profil et exclut les floats historiques", () => {
+  const html = buildPrintHtml(baseData());
+  assert.match(html, /--courrier-sender-width: 80mm/);
+  assert.match(html, /--courrier-recipient-width: 76mm/);
+  assert.match(html, /--courrier-recipient-top-gap: 30mm/);
+  assert.match(html, /--courrier-date-top-gap: 10mm/);
+  assert.match(html, /--courrier-signature-top-gap: 10mm/);
+  assert.ok(html.includes("courrier-print-zoned-addresses"));
+  assert.ok(!html.includes("width: 50%"));
+  assert.ok(!html.includes("width: 45%"));
+  assert.ok(!html.includes("padding-top: 3cm"));
+});
+
+test("buildPrintHtml : layouts block, DIN et turc officiel ont des structures dédiées", () => {
+  const us = buildPrintHtml(baseData({ layout: US_FULL_BLOCK_LAYOUT, profile: LETTER_PROFILES["en-US"], locale: "en-US", expediteur: "Sender", destinataire: "Recipient", placeDateLine: "New York, August 30, 2026", objet: "Request" }));
+  assert.ok(us.includes("courrier-print-block"));
+  assert.ok(!us.includes("courrier-print-zoned-addresses"));
+  assert.ok(us.indexOf("New York") < us.indexOf("Recipient"));
+  assert.ok(us.includes('class="courrier-print-block-date"'));
+  assert.ok(us.includes('class="courrier-print-block-signature"'));
+  assert.ok(us.includes("--courrier-block-date-align: left"));
+  assert.ok(us.includes("--courrier-block-signature-align: left"));
+
+  const din = buildPrintHtml(baseData({ layout: DIN5008_FORM_B_LAYOUT, profile: LETTER_PROFILES["de-DE"], locale: "de-DE", placeDateLine: "Berlin, 30. August 2026", objet: "Antrag" }));
+  assert.ok(din.includes("courrier-print-din-address"));
+  assert.ok(!din.includes("courrier-print-zoned-addresses"));
+  assert.ok(din.includes("courrier-print-din-flow"));
+  assert.ok(din.includes("--courrier-din-flow-top: 98mm"));
+  assert.ok(din.includes("--courrier-din-address-left: 25mm"));
+
+  const tr = buildPrintHtml(baseData({ layout: TR_OFFICIAL_LAYOUT, profile: LETTER_PROFILES["tr-TR"], locale: "tr-TR", expediteur: "\n\nInstitution\nAdresse\nVille\n\n", destinataire: "Destinataire", objet: "Başvuru", ref: "123", placeDateLine: "İstanbul, 30 Ağustos 2026" }));
+  assert.ok(tr.includes("courrier-print-tr-metadata"));
+  assert.ok(tr.includes("courrier-print-tr-footer"));
+  assert.ok(tr.includes("Adresse"));
+  assert.ok(tr.includes("Ville"));
+  assert.ok(tr.indexOf("courrier-print-tr-header") < tr.indexOf("courrier-print-tr-metadata"));
+  assert.ok(tr.indexOf("courrier-print-tr-subject") < tr.indexOf("courrier-print-tr-signature"));
+  assert.ok(tr.includes("courrier-print-tr-recipient"));
 });
 
 // --- caractères français et échappement HTML ---
@@ -139,7 +240,7 @@ test("buildPrintHtml : caractères HTML dangereux échappés dans le corps (pas 
   const html = buildPrintHtml(baseData({ bodyRaw: '<script>alert("x")</script> et une balise <b>fausse</b>.' }));
   assert.ok(!html.includes("<script>"), "aucun <script> littéral ne doit apparaître");
   assert.ok(html.includes("&lt;script&gt;"));
-  assert.ok(html.includes("&quot;x&quot;"), "guillemets échappés");
+  assert.ok(html.includes("alert(«"), "le contenu reste échappé après la typographie française");
 });
 
 test("buildPrintHtml : objet contenant des caractères HTML est échappé", () => {

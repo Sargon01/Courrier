@@ -1,5 +1,7 @@
 import { MiniZip } from "../utils/minizip.js";
-import { cleanFrenchTypography } from "../utils/french-typography.js";
+import { cleanLetterTypography } from "../utils/letter-typography.js";
+import { mmToTwips, resolvePageGeometry, resolveZonedGeometry } from "./layout-geometry.js";
+import { resolveEffectiveBodyLayout, resolveEffectiveLetterFont, splitFirstLineBlock } from "./layout-runtime.js";
 import type { DocxBuildData, DocxImage } from "../types.js";
 
 /** Échappement XML des 5 caractères réservés — port fidèle de la fonction
@@ -57,16 +59,23 @@ function buildImageXml(image: DocxImage | null, relationId: string, align: strin
  * `reference/main.js`. */
 export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
   const {
-    style, bodyRaw, expediteur, destinataire, lieu, dateStr, objet, ref, pj,
+    locale, profile, placeDateLine,
+    layout,
+    style, bodyRaw, expediteur, destinataire, objet, ref, pj,
     suiviPar, sousCouvert, modeEnvoi, mentions, signature, titreNote, de, a,
     signatureImage, headerImage,
   } = data;
 
-  const dateLieu = `Fait à ${lieu}, ${dateStr}`;
-
-  const fontName = data.fontFamily || style.font || "Garamond";
-  const fontSize = data.fontSize || "22";
+  const dateLieu = placeDateLine;
+  const clean = (value: string): string => cleanLetterTypography(value, locale);
+  const bodyLayout = resolveEffectiveBodyLayout(layout, style);
+  const effectiveFont = resolveEffectiveLetterFont(layout, data.fontFamily, data.fontSize);
+  const fontName = effectiveFont.family;
+  const fontSize = effectiveFont.sizeHalfPoints;
   const marginDxa = data.marginDxa || "1417";
+  const pageGeometry = resolvePageGeometry(layout, marginDxa);
+  const pageSizeXml = `<w:pgSz w:w="${mmToTwips(pageGeometry.widthMm)}" w:h="${mmToTwips(pageGeometry.heightMm)}"/>`;
+  const pageMarginsXml = `<w:pgMar w:top="${mmToTwips(pageGeometry.topMm)}" w:right="${mmToTwips(pageGeometry.rightMm)}" w:bottom="${mmToTwips(pageGeometry.bottomMm)}" w:left="${mmToTwips(pageGeometry.leftMm)}" w:header="708" w:footer="708" w:gutter="0"/>`;
 
   const FONT_RUN = `<w:rFonts w:ascii="${fontName}" w:hAnsi="${fontName}" w:cs="${fontName}"/>`;
 
@@ -101,18 +110,18 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
     return xml;
   };
 
-  const jcVal = style.align === "left" ? "left" : "both";
+  const jcVal = bodyLayout.align;
   const pPr = (spacingBefore = "0", extra = ""): string =>
-    `<w:pPr><w:spacing w:line="${style.lineSpacing}" w:lineRule="auto" w:before="${spacingBefore}" w:after="${style.paraSpacingAfter}"/><w:jc w:val="${jcVal}"/>${extra}</w:pPr>`;
-  const ALINEA = style.alinea ? '<w:ind w:firstLine="567"/>' : "";
+    `<w:pPr><w:spacing w:line="${style.lineSpacing}" w:lineRule="auto" w:before="${spacingBefore}" w:after="${mmToTwips(bodyLayout.paragraphGapMm)}"/><w:jc w:val="${jcVal}"/>${extra}</w:pPr>`;
+  const ALINEA = bodyLayout.firstLineIndentMm > 0 ? `<w:ind w:firstLine="${mmToTwips(bodyLayout.firstLineIndentMm)}"/>` : "";
   const emptyP = (spacingBefore = "0"): string =>
     `<w:p><w:pPr><w:spacing w:before="${spacingBefore}" w:after="0"/></w:pPr></w:p>`;
   const boldRunXml = (label: string, value: string): string =>
     !value
       ? ""
-      : `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${label} : </w:t></w:r><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">${escapeXml(value)}</w:t></w:r></w:p>`;
+      : `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(label ? `${label} ` : "")}</w:t></w:r><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/>${label ? "" : "<w:b/>"}</w:rPr><w:t xml:space="preserve">${escapeXml(value)}</w:t></w:r></w:p>`;
 
-  const pjImprimable = cleanFrenchTypography(String(pj).replace(/\[\[(.*?)\]\]/g, "$1").replace(/\|.*/g, ""));
+  const pjImprimable = clean(String(pj).replace(/\[\[(.*?)\]\]/g, "$1").replace(/\|.*/g, ""));
 
   const paragraphBlocks = buildBodyParagraphBlocks(bodyRaw);
   const bodyXml = paragraphBlocks
@@ -121,17 +130,17 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
       if (headingMatch) {
         const level = headingMatch[1].length;
         const size = 32 - level * 2;
-        return `<w:p><w:pPr><w:spacing w:before="240" w:after="120"/><w:jc w:val="left"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(headingMatch[2])}</w:t></w:r></w:p>`;
+        return `<w:p><w:pPr><w:spacing w:before="240" w:after="120"/><w:jc w:val="left"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(clean(headingMatch[2]))}</w:t></w:r></w:p>`;
       }
       if (/^(\s*)-\s/.exec(block)) {
         const listItems = block.split("\n").filter((l) => l.trim().length > 0);
         return listItems
           .map((line) => {
             const match = /^(\s*)-\s(.*)/.exec(line);
-            if (!match) return `<w:p>${pPr("0", ALINEA)}${linesToRuns(cleanFrenchTypography(line), false)}</w:p>`;
+            if (!match) return `<w:p>${pPr("0", ALINEA)}${linesToRuns(clean(line), false)}</w:p>`;
             const spaces = match[1].length;
             const ilvl = Math.min(Math.floor(spaces / 2), 8);
-            return `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="0" w:line="${style.lineSpacing}" w:lineRule="auto"/><w:jc w:val="${jcVal}"/></w:pPr>${linesToRuns(cleanFrenchTypography(match[2]), false)}</w:p>`;
+            return `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="${mmToTwips(bodyLayout.paragraphGapMm)}" w:line="${style.lineSpacing}" w:lineRule="auto"/><w:jc w:val="${jcVal}"/></w:pPr>${linesToRuns(clean(match[2]), false)}</w:p>`;
           })
           .join("\n");
       } else if (/^\d+\.\s/.exec(block)) {
@@ -139,19 +148,22 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
         return listItems
           .map(
             (item) =>
-              `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr><w:spacing w:after="0" w:line="${style.lineSpacing}" w:lineRule="auto"/><w:jc w:val="${jcVal}"/></w:pPr>${linesToRuns(cleanFrenchTypography(item), false)}</w:p>`
+              `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr><w:spacing w:after="${mmToTwips(bodyLayout.paragraphGapMm)}" w:line="${style.lineSpacing}" w:lineRule="auto"/><w:jc w:val="${jcVal}"/></w:pPr>${linesToRuns(clean(item), false)}</w:p>`
           )
           .join("\n");
       } else if (block.startsWith("> ")) {
-        return `<w:p><w:pPr><w:pBdr><w:left w:val="single" w:sz="12" w:space="10" w:color="A0A0A0"/></w:pBdr><w:ind w:left="400"/><w:spacing w:before="120" w:after="120"/></w:pPr>${linesToRuns(cleanFrenchTypography(block.replace(/^>\s?/gm, "")), false)}</w:p>`;
+        return `<w:p><w:pPr><w:pBdr><w:left w:val="single" w:sz="12" w:space="10" w:color="A0A0A0"/></w:pBdr><w:ind w:left="400"/><w:spacing w:before="120" w:after="120"/></w:pPr>${linesToRuns(clean(block.replace(/^>\s?/gm, "")), false)}</w:p>`;
       } else {
-        const paragraph = `<w:p>${pPr("0", ALINEA)}${linesToRuns(cleanFrenchTypography(block), false)}</w:p>`;
-        return idx === 0 ? paragraph : style.bodyBlankLine ? `${emptyP("0")}\n${paragraph}` : paragraph;
+        const paragraph = `<w:p>${pPr("0", ALINEA)}${linesToRuns(clean(block), false)}</w:p>`;
+        return idx === 0 ? paragraph : bodyLayout.blankLineBetweenParagraphs ? `${emptyP("0")}\n${paragraph}` : paragraph;
       }
     })
     .join("\n");
 
-  const sigImageXml = buildImageXml(signatureImage, "rIdSigImage", "right");
+  const zonedLayout = layout.family === "zoned" ? layout : null;
+  const zonedGeometry = zonedLayout ? resolveZonedGeometry(zonedLayout, pageGeometry) : null;
+  const sigAlign = zonedLayout ? zonedLayout.signature.align : "right";
+  const sigImageXml = buildImageXml(signatureImage, "rIdSigImage", sigAlign);
   const headerImageXml = buildImageXml(headerImage, "rIdHeaderImage", "center");
   // Repli d'extension fidèle à l'original : `generateImageXml` renvoyait
   // toujours `ext: 'png'` par défaut, MÊME quand `data` était `null` (pas
@@ -160,13 +172,85 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
   const sigExt = signatureImage?.ext ?? "png";
   const headerExt = headerImage?.ext ?? "png";
 
+  const alignedParagraph = (text: string, align: "left" | "right" | "center", beforeMm = 0, bold = false): string =>
+    `<w:p><w:pPr><w:spacing w:line="${style.lineSpacing}" w:lineRule="auto" w:before="${mmToTwips(beforeMm)}" w:after="${mmToTwips(bodyLayout.paragraphGapMm)}"/><w:jc w:val="${align}"/></w:pPr>${linesToRuns(text, bold)}</w:p>`;
+  const labeledParagraph = (label: string, value: string, align: "left" | "right", bold = false): string =>
+    value ? alignedParagraph(label ? `${label} ${value}` : value, align, 0, bold) : "";
+
   let docXml: string;
-  if (style.isNote) {
-    docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${headerImageXml}<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:b/><w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">${escapeXml(titreNote)}</w:t></w:r></w:p>${boldRunXml("DE", de)}${boldRunXml("À", a)}${boldRunXml("DATE", dateLieu)}${boldRunXml("OBJET", objet)}${emptyP("240")}${bodyXml}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${marginDxa}" w:right="${marginDxa}" w:bottom="${marginDxa}" w:left="${marginDxa}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  if (style.isNote || layout.family === "note") {
+    docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${headerImageXml}<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:b/><w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">${escapeXml(clean(titreNote))}</w:t></w:r></w:p>${boldRunXml(profile.noteLabels.from, de)}${boldRunXml(profile.noteLabels.to, a)}${boldRunXml(profile.noteLabels.date, dateLieu)}${boldRunXml(profile.noteLabels.subject, objet)}${emptyP("240")}${bodyXml}<w:sectPr>${pageSizeXml}${pageMarginsXml}</w:sectPr></w:body></w:document>`;
+  } else if (layout.family === "block") {
+    const subjectParts = [
+      sousCouvert ? alignedParagraph(`${profile.underCoverPrefix}${sousCouvert}`, layout.subjectAlign) : "",
+      modeEnvoi ? alignedParagraph(modeEnvoi, layout.subjectAlign, 0, true) : "",
+      labeledParagraph(profile.defaultSubjectPrefix ?? "", objet, layout.subjectAlign, true),
+      labeledParagraph(profile.referencePrefix, ref, layout.subjectAlign),
+      labeledParagraph(profile.attachmentsPrefix, pjImprimable, layout.subjectAlign),
+      suiviPar ? alignedParagraph(`${profile.handledByPrefix} ${suiviPar}`, layout.subjectAlign) : "",
+    ].filter(Boolean).join("");
+    const sections: Record<string, string> = {
+      sender: expediteur ? alignedParagraph(expediteur, "left") : "",
+      date: dateLieu ? alignedParagraph(dateLieu, layout.dateAlign) : "",
+      recipient: destinataire ? alignedParagraph(destinataire, "left") : "",
+      subject: subjectParts,
+      body: bodyXml,
+      signature: signature || sigImageXml ? `${alignedParagraph(signature, layout.signatureAlign)}${buildImageXml(signatureImage, "rIdSigImage", layout.signatureAlign)}` : "",
+    };
+    const orderedSections = layout.sequence.map((section) => sections[section]).filter((section) => Boolean(section));
+    const withGaps = orderedSections.map((section, index) => index === 0 ? section : `${emptyP(mmToTwips(layout.sectionGapMm).toString())}${section}`).join("");
+    docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${headerImageXml}${mentions ? `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(mentions.toUpperCase())}</w:t></w:r></w:p>` : ""}${withGaps}<w:sectPr>${pageSizeXml}${pageMarginsXml}</w:sectPr></w:body></w:document>`;
+  } else if (layout.family === "din5008") {
+    const address = layout.addressField;
+    const info = layout.informationBlock;
+    const noBorders = `<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>`;
+    const addressWidthMm = address.widthMm;
+    const middleWidthMm = Math.max(0, info.leftMm - (address.leftMm + address.widthMm));
+    const informationWidthMm = info.widthMm;
+    const headerZoneMm = Math.max(0, address.topMm - pageGeometry.topMm);
+    const addressOffset = Math.max(0, address.addressStartTopMm - address.topMm);
+    const informationOffset = Math.max(0, info.topMm - address.topMm);
+    const infoText = [ref ? `${profile.referencePrefix} ${ref}` : "", suiviPar ? `${profile.handledByPrefix} ${suiviPar}` : "", dateLieu, pjImprimable ? `${profile.attachmentsPrefix} ${pjImprimable}` : ""].filter(Boolean).join("\n");
+    const cell = (widthMm: number, content: string): string => `<w:tc><w:tcPr><w:tcW w:w="${mmToTwips(widthMm)}" w:type="dxa"/></w:tcPr>${content}</w:tc>`;
+    const row = (heightMm: number, content: string): string => `<w:tr><w:trPr><w:trHeight w:val="${mmToTwips(heightMm)}" w:hRule="atLeast"/></w:trPr>${content}</w:tr>`;
+    const dinTable = `<w:tbl><w:tblPr><w:tblW w:w="${mmToTwips(pageGeometry.contentWidthMm)}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${noBorders}</w:tblPr><w:tblGrid><w:gridCol w:w="${mmToTwips(addressWidthMm)}"/><w:gridCol w:w="${mmToTwips(middleWidthMm)}"/><w:gridCol w:w="${mmToTwips(informationWidthMm)}"/></w:tblGrid>${row(headerZoneMm, cell(addressWidthMm, `${headerImageXml}${expediteur ? alignedParagraph(expediteur, "left") : ""}`) + cell(middleWidthMm, "<w:p/>") + cell(informationWidthMm, "<w:p/>"))}${row(address.heightMm, cell(addressWidthMm, `${emptyP(mmToTwips(addressOffset).toString())}${alignedParagraph(destinataire, "left", 0, false)}`) + cell(middleWidthMm, "<w:p/>") + cell(informationWidthMm, `${emptyP(mmToTwips(informationOffset).toString())}${alignedParagraph(infoText, "left")}`))}</w:tbl>`;
+    const dinSubject = labeledParagraph("", objet, "left", true);
+    const dinFlow = [
+      sousCouvert ? alignedParagraph(`${profile.underCoverPrefix}${sousCouvert}`, "left") : "",
+      modeEnvoi ? alignedParagraph(modeEnvoi, "left", 0, true) : "",
+      dinSubject,
+      bodyXml,
+      signature ? alignedParagraph(signature, layout.signatureAlign) : "",
+      sigImageXml,
+    ].filter(Boolean).join(emptyP(mmToTwips(layout.subjectGapMm).toString()));
+    docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${mentions ? `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(mentions.toUpperCase())}</w:t></w:r></w:p>` : ""}${dinTable}${emptyP(mmToTwips(layout.subjectGapMm).toString())}${dinFlow}<w:sectPr>${pageSizeXml}${pageMarginsXml}</w:sectPr></w:body></w:document>`;
+  } else if (layout.family === "tr-official") {
+    const institution = splitFirstLineBlock(expediteur);
+    const metadata = `<w:tbl><w:tblPr><w:tblW w:w="${mmToTwips(pageGeometry.contentWidthMm)}" w:type="dxa"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tr><w:tc><w:tcPr><w:tcW w:w="${mmToTwips(pageGeometry.contentWidthMm / 2)}" w:type="dxa"/></w:tcPr>${alignedParagraph(ref ? `${profile.referencePrefix} ${ref}` : "", "left")}</w:tc><w:tc><w:tcPr><w:tcW w:w="${mmToTwips(pageGeometry.contentWidthMm / 2)}" w:type="dxa"/></w:tcPr>${alignedParagraph(dateLieu, "right")}</w:tc></w:tr></w:tbl>`;
+    const officialBody = [
+      headerImageXml,
+      institution.firstLine ? alignedParagraph(institution.firstLine, "center", 0, true) : "",
+      mentions ? alignedParagraph(mentions.toUpperCase(), "right", 0, true) : "",
+      metadata,
+      objet ? labeledParagraph(profile.defaultSubjectPrefix ?? "", objet, "left", true) : "",
+      destinataire ? alignedParagraph(destinataire, "center", 0, false) : "",
+      bodyXml,
+      signature ? alignedParagraph(signature, "right") : "",
+      sigImageXml,
+      institution.remainingLines ? `<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="1"/></w:pBdr></w:pPr></w:p>${alignedParagraph(institution.remainingLines, "left")}` : "",
+    ].filter(Boolean).join("");
+    docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${officialBody}<w:sectPr>${pageSizeXml}${pageMarginsXml}</w:sectPr></w:body></w:document>`;
   } else {
-    const rightPPr = (spacingBefore: string): string =>
-      `<w:pPr><w:spacing w:line="${style.lineSpacing}" w:lineRule="auto" w:before="${spacingBefore}" w:after="0"/><w:ind w:left="5386"/></w:pPr>`;
-    docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${headerImageXml}${mentions ? `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(mentions.toUpperCase())}</w:t></w:r></w:p>` : ""}<w:p>${pPr()}${linesToRuns(expediteur, false)}</w:p>${sousCouvert ? `<w:p>${pPr("120")}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">S/C de ${escapeXml(sousCouvert)}</w:t></w:r></w:p>` : ""}<w:p>${rightPPr("480")}${linesToRuns(destinataire, true)}</w:p><w:p>${rightPPr("240")}${linesToRuns(dateLieu, false)}</w:p>${emptyP("480")}${modeEnvoi ? `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(modeEnvoi)}</w:t></w:r></w:p>` : ""}${boldRunXml("Objet", objet)}${boldRunXml("Réf.", ref)}${boldRunXml("PJ", pjImprimable)}${suiviPar ? `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">Dossier suivi par : ${escapeXml(suiviPar)}</w:t></w:r></w:p>` : ""}${emptyP("360")}${bodyXml}${emptyP("480")}<w:p>${rightPPr("0")}${linesToRuns(signature, false)}</w:p>${sigImageXml}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${marginDxa}" w:right="${marginDxa}" w:bottom="${marginDxa}" w:left="${marginDxa}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+    const zonedAddresses = zonedGeometry && zonedLayout
+      ? `<w:tbl><w:tblPr><w:tblW w:w="${mmToTwips(pageGeometry.contentWidthMm)}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="${mmToTwips(zonedGeometry.senderWidthMm)}"/><w:gridCol w:w="${mmToTwips(zonedGeometry.middleWidthMm)}"/><w:gridCol w:w="${mmToTwips(zonedGeometry.recipientWidthMm)}"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="${mmToTwips(zonedGeometry.senderWidthMm)}" w:type="dxa"/></w:tcPr>${alignedParagraph(expediteur, zonedLayout.sender.align)}</w:tc><w:tc><w:tcPr><w:tcW w:w="${mmToTwips(zonedGeometry.middleWidthMm)}" w:type="dxa"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="${mmToTwips(zonedGeometry.recipientWidthMm)}" w:type="dxa"/></w:tcPr>${alignedParagraph(destinataire, zonedLayout.recipient.align, zonedLayout.recipient.topGapMm, zonedLayout.recipient.bold)}</w:tc></w:tr></w:tbl>`
+      : `<w:p>${pPr()}${linesToRuns(expediteur, false)}</w:p><w:p>${pPr()}${linesToRuns(destinataire, true)}</w:p>`;
+    const dateXml = zonedGeometry && zonedLayout
+      ? alignedParagraph(dateLieu, zonedLayout.date.align, zonedLayout.date.topGapMm)
+      : `<w:p>${pPr()}${linesToRuns(dateLieu, false)}</w:p>`;
+    const signatureXml = zonedGeometry && zonedLayout
+      ? alignedParagraph(signature, zonedLayout.signature.align, zonedLayout.signature.topGapMm)
+      : `<w:p>${pPr()}${linesToRuns(signature, false)}</w:p>`;
+    docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${headerImageXml}${mentions ? `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(mentions.toUpperCase())}</w:t></w:r></w:p>` : ""}${zonedAddresses}${sousCouvert ? `<w:p>${pPr("120")}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">${escapeXml(profile.underCoverPrefix + sousCouvert)}</w:t></w:r></w:p>` : ""}${dateXml}${emptyP("480")}${modeEnvoi ? `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(modeEnvoi)}</w:t></w:r></w:p>` : ""}${objet && profile.defaultSubjectPrefix === null ? boldRunXml("", objet) : boldRunXml(profile.defaultSubjectPrefix ?? "", objet)}${boldRunXml(profile.referencePrefix, ref)}${boldRunXml(profile.attachmentsPrefix, pjImprimable)}${suiviPar ? `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">${escapeXml(`${profile.handledByPrefix} ${suiviPar}`)}</w:t></w:r></w:p>` : ""}${emptyP("360")}${bodyXml}${emptyP("480")}${signatureXml}${sigImageXml}<w:sectPr>${pageSizeXml}${pageMarginsXml}</w:sectPr></w:body></w:document>`;
   }
 
   // Quirk de l'original conservé tel quel : la déduplication d'extension

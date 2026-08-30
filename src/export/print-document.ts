@@ -1,3 +1,7 @@
+import { resolvePageGeometry } from "./layout-geometry.js";
+import { FR_ZONED_LAYOUT } from "../services/letter-layouts.js";
+import type { LetterLayoutProfile, LetterLocale } from "../types.js";
+
 /** Feuille de style autonome du document imprimé.
  * Ce CSS est embarqué uniquement dans le document isolé de l'iframe et ne
  * s'applique jamais au DOM d'Obsidian. */
@@ -8,11 +12,6 @@ body {
   padding: 0;
   background: #fff;
   color: #000;
-}
-
-@page {
-  size: A4;
-  margin: 2cm;
 }
 
 .courrier-print-page {
@@ -37,20 +36,29 @@ body {
 }
 
 .courrier-print-exp {
-  width: 50%;
-  float: left;
+  min-width: 0;
 }
 
 .courrier-print-dest {
-  width: 45%;
-  float: right;
-  padding-top: 3cm;
   font-weight: bold;
-  text-align: right;
 }
 
 .courrier-print-clear {
-  clear: both;
+  display: none;
+}
+
+.courrier-print-zoned-addresses {
+  display: grid;
+  grid-template-columns: var(--courrier-sender-width) 1fr var(--courrier-recipient-width);
+}
+
+.courrier-print-zoned-exp {
+  text-align: var(--courrier-sender-align);
+}
+
+.courrier-print-zoned-dest {
+  padding-top: var(--courrier-recipient-top-gap);
+  text-align: var(--courrier-recipient-align);
 }
 
 .courrier-print-souscouvert {
@@ -58,8 +66,8 @@ body {
 }
 
 .courrier-print-date {
-  text-align: right;
-  margin-top: 1cm;
+  text-align: var(--courrier-date-align, right);
+  margin-top: var(--courrier-date-top-gap, 1cm);
   margin-bottom: 0.5cm;
 }
 
@@ -77,7 +85,8 @@ body {
 }
 
 .courrier-print-p {
-  margin-bottom: 0.5cm;
+  margin-bottom: var(--courrier-body-gap, 0.5cm);
+  text-indent: var(--courrier-body-indent, 1cm);
 }
 
 .courrier-print-justify {
@@ -89,7 +98,7 @@ body {
 }
 
 .courrier-print-alinea {
-  text-indent: 1cm;
+  text-indent: var(--courrier-body-indent);
 }
 
 .courrier-print-body ul,
@@ -116,8 +125,8 @@ body {
 }
 
 .courrier-print-signature {
-  text-align: right;
-  margin-top: 1cm;
+  text-align: var(--courrier-signature-align, right);
+  margin-top: var(--courrier-signature-top-gap, 1cm);
 }
 
 .courrier-print-signature-image {
@@ -131,16 +140,97 @@ body {
   text-align: center;
   margin-bottom: 0.6cm;
 }
+
+.courrier-print-section-gap {
+  height: var(--courrier-section-gap, 0);
+}
+
+.courrier-print-block-subject {
+  text-align: left;
+}
+
+.courrier-print-block-date {
+  text-align: var(--courrier-block-date-align);
+}
+
+.courrier-print-block-signature {
+  text-align: var(--courrier-block-signature-align);
+}
+
+.courrier-print-din {
+  position: relative;
+}
+
+.courrier-print-din-address {
+  position: absolute;
+  left: calc(var(--courrier-din-address-left) - var(--courrier-page-left));
+  top: calc(var(--courrier-din-address-top) - var(--courrier-page-top));
+  width: var(--courrier-din-address-width);
+  height: var(--courrier-din-address-height);
+  padding-top: var(--courrier-din-address-start);
+}
+
+.courrier-print-din-information {
+  position: absolute;
+  left: calc(var(--courrier-din-info-left) - var(--courrier-page-left));
+  top: calc(var(--courrier-din-info-top) - var(--courrier-page-top));
+  width: var(--courrier-din-info-width);
+}
+
+.courrier-print-din-sender,
+.courrier-print-din-subject,
+.courrier-print-din-signature {
+  text-align: left;
+}
+
+.courrier-print-tr-metadata {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.courrier-print-tr-metadata span:last-child {
+  text-align: right;
+}
+
+.courrier-print-tr-header,
+.courrier-print-tr-recipient {
+  text-align: center;
+}
+
+.courrier-print-tr-subject {
+  text-align: left;
+}
+
+.courrier-print-tr-signature {
+  text-align: right;
+}
+
+.courrier-print-din-flow {
+  margin-top: calc(var(--courrier-din-flow-top) - var(--courrier-page-top));
+}
+
+.courrier-print-tr-footer {
+  border-top: 0.2mm solid #000;
+  font-size: 9pt;
+}
 `;
 
-export function buildStandalonePrintDocument(fragmentHtml: string): string {
+export function buildStandalonePrintDocument(
+  fragmentHtml: string,
+  layout: LetterLayoutProfile = FR_ZONED_LAYOUT,
+  marginDxa = "1417",
+  locale: LetterLocale = "fr-FR"
+): string {
+  const geometry = resolvePageGeometry(layout, marginDxa);
+  const pageRule = `@page { size: ${geometry.widthMm}mm ${geometry.heightMm}mm; margin: ${geometry.topMm}mm ${geometry.rightMm}mm ${geometry.bottomMm}mm ${geometry.leftMm}mm; }`;
   return `<!doctype html>
-<html lang="fr">
+<html lang="${locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Courrier</title>
-<style>${PRINT_DOCUMENT_CSS}</style>
+<style>${pageRule}
+${PRINT_DOCUMENT_CSS}</style>
 </head>
 <body>
 ${fragmentHtml}
