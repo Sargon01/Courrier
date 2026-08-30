@@ -138,6 +138,36 @@ test("CourrierRegistreView : état vide clair quand le coffre ne contient aucun 
   assert.ok(textsOf(contentEl).some((t) => /[Aa]ucun courrier détecté/.test(t)));
 });
 
+test("CourrierRegistreView : dashboard affiche cinq indicateurs depuis l'index", async () => {
+  const sending = letterFile("Sending.md", "modele: administratif\nobjet: À envoyer\nsuivi:\n  statut: À envoyer\n");
+  const waiting = letterFile("Waiting.md", "modele: administratif\nobjet: En attente\nsuivi:\n  statut: En attente\n  date_relance: 2020-01-01\n");
+  const { view, contentEl } = createHarness({ files: [sending, waiting] });
+  await view.onOpen();
+
+  const cards = allElements(contentEl).filter((element) => element.classes.has("courrier-registre-dashboard-card"));
+  assert.equal(cards.length, 5);
+  assert.deepEqual(cards.map((card) => card.children[1].text), ["Tous", "À envoyer", "En attente", "Relances en retard", "Incomplets"]);
+  assert.deepEqual(cards.map((card) => card.children[0].text), ["2", "1", "1", "1", "0"]);
+  assert.equal(cards[0].attributes["aria-pressed"], "true");
+});
+
+test("CourrierRegistreView : cliquer À envoyer filtre le tableau et active la carte", async () => {
+  const sending = letterFile("Sending.md", "modele: administratif\nobjet: À envoyer\nsuivi:\n  statut: À envoyer\n");
+  const waiting = letterFile("Waiting.md", "modele: administratif\nobjet: En attente\nsuivi:\n  statut: En attente\n");
+  const { view, contentEl } = createHarness({ files: [sending, waiting] });
+  await view.onOpen();
+
+  const card = allElements(contentEl).find((element) => element.classes.has("courrier-registre-dashboard-card") && element.children[1].text === "À envoyer");
+  card.events.get("click")();
+
+  assert.equal(rowsOf(contentEl).length, 1);
+  assert.equal(cellTexts(rowsOf(contentEl)[0])[2], "À envoyer");
+  const activeCard = allElements(contentEl).find((element) => element.classes.has("courrier-registre-dashboard-card") && element.children[1].text === "À envoyer");
+  assert.equal(activeCard.attributes["aria-pressed"], "true");
+  const toolbarSelect = allElements(contentEl).find((element) => element.tag === "select" && element.classes.has("courrier-registre-select"));
+  assert.equal(toolbarSelect.value, "");
+});
+
 test("CourrierRegistreView : message dédié quand la recherche ne donne aucun résultat (via le vrai champ de recherche)", async () => {
   const file = letterFile("A.md", "modele: administratif\nobjet: Alpha\n");
   const { view, contentEl } = createHarness({ files: [file] });
@@ -147,7 +177,7 @@ test("CourrierRegistreView : message dédié quand la recherche ne donne aucun r
   search.value = "inexistant-dans-rien";
   search.events.get("input")();
 
-  assert.ok(textsOf(contentEl).some((t) => /ne correspond à la recherche/.test(t)));
+  assert.ok(textsOf(contentEl).some((t) => /ne correspond aux filtres/.test(t)));
 });
 
 // --- détection / exclusion (déjà couvertes en détail dans courrier-index.test.js) ---

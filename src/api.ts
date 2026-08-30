@@ -4,7 +4,8 @@ import type { ChronoHost } from "./services/chrono.js";
 import { exportCourrierDocx, type ExportDocxResult } from "./export/docx-export.js";
 import { markSubmissionAsSent, type MarkAsSentResult } from "./services/courrier-submission.js";
 import { extractFrontmatter } from "./utils/frontmatter.js";
-import type { CourrierSettings } from "./types.js";
+import type { CourrierSettings, LetterLocale } from "./types.js";
+import { resolveLetterLocale } from "./services/letter-locale.js";
 import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "./utils/vault-path.js";
 
 /** Données transmises par un greffon compagnon (Lot 14B — intégration
@@ -61,8 +62,68 @@ export interface SubmissionDraftData {
 
 export type CreateSubmissionDraftResult = { success: true } | { success: false; message: string };
 
-function asLine(label: string, value: string | undefined): string {
-  return value && value.trim() ? `${label} : ${value.trim()}` : "";
+interface SubmissionLanguageText {
+  intro: (title: string, genre: string, wordCount: string) => string;
+  synopsisLabel: string;
+  manuscriptLabel: string;
+  exportedDocumentLabel: string;
+  conclusion: string;
+  detailSeparator: string;
+}
+
+const SUBMISSION_LANGUAGE_TEXT: Readonly<Record<LetterLocale, SubmissionLanguageText>> = {
+  "fr-FR": {
+    intro: (title, genre, wordCount) => `Je vous soumets mon manuscrit « ${title} »${genre}${wordCount}.`,
+    synopsisLabel: "Synopsis :",
+    manuscriptLabel: "Manuscrit",
+    exportedDocumentLabel: "Document déjà exporté",
+    conclusion: "Je reste à votre disposition pour tout complément d'information.",
+    detailSeparator: " : ",
+  },
+  "en-GB": {
+    intro: (title, genre, wordCount) => `I am submitting my manuscript “${title}”${genre}${wordCount}.`,
+    synopsisLabel: "Synopsis:",
+    manuscriptLabel: "Manuscript",
+    exportedDocumentLabel: "Previously exported document",
+    conclusion: "I would be pleased to provide any further information you may require.",
+    detailSeparator: ": ",
+  },
+  "en-US": {
+    intro: (title, genre, wordCount) => `I am submitting my manuscript “${title}”${genre}${wordCount}.`,
+    synopsisLabel: "Synopsis:",
+    manuscriptLabel: "Manuscript",
+    exportedDocumentLabel: "Previously exported document",
+    conclusion: "I would be happy to provide any additional information you may need.",
+    detailSeparator: ": ",
+  },
+  "de-DE": {
+    intro: (title, genre, wordCount) => `Hiermit reiche ich mein Manuskript „${title}“${genre}${wordCount} ein.`,
+    synopsisLabel: "Synopsis:",
+    manuscriptLabel: "Manuskript",
+    exportedDocumentLabel: "Bereits exportiertes Dokument",
+    conclusion: "Für Rückfragen oder ergänzende Informationen stehe ich Ihnen gerne zur Verfügung.",
+    detailSeparator: ": ",
+  },
+  "es-ES": {
+    intro: (title, genre, wordCount) => `Le presento mi manuscrito «${title}»${genre}${wordCount}.`,
+    synopsisLabel: "Sinopsis:",
+    manuscriptLabel: "Manuscrito",
+    exportedDocumentLabel: "Documento exportado anteriormente",
+    conclusion: "Quedo a su disposición para cualquier información adicional que necesite.",
+    detailSeparator: ": ",
+  },
+  "tr-TR": {
+    intro: (title, genre, wordCount) => `«${title}» başlıklı manuskriptimi${genre}${wordCount} değerlendirmeniz için sunuyorum.`,
+    synopsisLabel: "Özet:",
+    manuscriptLabel: "Manuskript",
+    exportedDocumentLabel: "Daha önce dışa aktarılan belge",
+    conclusion: "İhtiyaç duyabileceğiniz her türlü ek bilgi için memnuniyetle yardımcı olabilirim.",
+    detailSeparator: ": ",
+  },
+};
+
+function asSubmissionDetail(label: string, value: string | undefined, separator: string): string {
+  return value && value.trim() ? `${label}${separator}${value.trim()}` : "";
 }
 
 /** Construit le corps initial d'une lettre de soumission éditoriale à
@@ -71,26 +132,49 @@ function asLine(label: string, value: string | undefined): string {
  * intégration, il ne doit rien au dossier de modèles de texte de
  * l'utilisatrice. Chaque ligne facultative absente des données reçues est
  * simplement omise, jamais affichée avec une valeur vide ou "undefined". */
-export function buildSubmissionBody(data: SubmissionDraftData): string {
-  const intro = [
-    `Je vous soumets mon manuscrit « ${data.titre} »`,
-    data.genre ? ` (${data.genre})` : "",
-    data.nombreMots ? `, ${data.nombreMots} mots` : "",
-    ".",
-  ].join("");
+export function buildSubmissionBody(data: SubmissionDraftData, localeValue: LetterLocale = "fr-FR"): string {
+  const locale = resolveLetterLocale(localeValue);
+  const text = SUBMISSION_LANGUAGE_TEXT[locale];
+  const genre = data.genre && data.genre.trim() ? ` (${data.genre.trim()})` : "";
+  const hasWordCount = typeof data.nombreMots === "number" && Number.isFinite(data.nombreMots);
+  const wordCount = hasWordCount
+    ? locale === "fr-FR"
+      ? `, ${data.nombreMots} mots`
+      : locale === "de-DE"
+        ? `, mit einem Umfang von etwa ${data.nombreMots} Wörtern`
+        : locale === "tr-TR"
+          ? `, yaklaşık ${data.nombreMots} kelime`
+          : locale === "es-ES"
+            ? `, de aproximadamente ${data.nombreMots} palabras`
+            : `, approximately ${data.nombreMots} words`
+    : "";
+  const intro = text.intro(data.titre.trim(), genre, wordCount);
 
   const details = [
-    asLine("Manuscrit", data.manuscritPath),
-    asLine("Document déjà exporté", data.documentExportePath),
+    asSubmissionDetail(text.manuscriptLabel, data.manuscritPath, text.detailSeparator),
+    asSubmissionDetail(text.exportedDocumentLabel, data.documentExportePath, text.detailSeparator),
   ].filter(Boolean);
 
-  const synopsisBlock = data.synopsis && data.synopsis.trim() ? `Synopsis :\n${data.synopsis.trim()}` : "";
+  const synopsisBlock = data.synopsis && data.synopsis.trim() ? `${text.synopsisLabel}\n${data.synopsis.trim()}` : "";
 
-  const blocks = [intro, synopsisBlock, details.join("\n"), "Je reste à votre disposition pour tout complément d'information."].filter(
+  const blocks = [intro, synopsisBlock, details.join("\n"), text.conclusion].filter(
     (block) => block.trim() !== ""
   );
 
   return blocks.join("\n\n");
+}
+
+export function buildSubmissionSubject(data: SubmissionDraftData, localeValue: LetterLocale = "fr-FR"): string {
+  const locale = resolveLetterLocale(localeValue);
+  const prefixes: Readonly<Record<LetterLocale, string>> = {
+    "fr-FR": "Soumission éditoriale —",
+    "en-GB": "Manuscript submission —",
+    "en-US": "Manuscript submission —",
+    "de-DE": "Manuskripteinreichung —",
+    "es-ES": "Envío de manuscrito —",
+    "tr-TR": "Manuskript gönderimi —",
+  };
+  return `${prefixes[locale]} ${data.titre.trim()}`;
 }
 
 /** Dossier de destination par défaut d'un brouillon de soumission (Lot
@@ -166,11 +250,14 @@ export function createSubmissionDraft(host: ChronoHost & { app: App }, data: Sub
     return { success: false, message: "Dossier Édition invalide — impossible de préparer la soumission." };
   }
 
+  const initialLocale: LetterLocale = "fr-FR";
   new NewCourrierModal(host.app, host, {
     templateKey: "commercial",
     title: `Soumission — ${data.titre.trim()}`,
-    objet: `Soumission éditoriale — ${data.titre.trim()}`,
-    initialBody: buildSubmissionBody(data),
+    objet: buildSubmissionSubject(data, initialLocale),
+    initialBody: buildSubmissionBody(data, initialLocale),
+    submissionBodyForLocale: (locale) => buildSubmissionBody(data, locale),
+    submissionSubjectForLocale: (locale) => buildSubmissionSubject(data, locale),
     folderPath,
     submissionProjectName: data.titre.trim(),
     modelOrigin: "Modèle intégré par défaut",

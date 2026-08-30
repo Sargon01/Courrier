@@ -103,6 +103,46 @@ test("NewCourrierModal : une date modifiée manuellement reste inchangée lors d
   assert.equal(date.value, "Ma date spéciale");
 });
 
+test("NewCourrierModal : une soumission reconstruit corps et sujet lors d'un changement de locale", () => {
+  const { app, host } = createHost(null);
+  const modal = new NewCourrierModal(app, host, {
+    templateKey: "commercial",
+    title: "Mon roman",
+    objet: "Soumission éditoriale — Mon roman",
+    initialBody: "Je vous soumets mon manuscrit « Mon roman ».",
+    submissionBodyForLocale: (locale) => locale === "en-US" ? "I am submitting my manuscript “Mon roman”." : "Je vous soumets mon manuscrit « Mon roman »." ,
+    submissionSubjectForLocale: (locale) => locale === "en-US" ? "Manuscript submission — Mon roman" : "Soumission éditoriale — Mon roman",
+  });
+  modal.contentEl = new FakeElement();
+  modal.onOpen();
+
+  findSetting(modal, "Pays / langue du courrier").controls[0].select("en-US");
+
+  assert.equal(modal.initialBody, "I am submitting my manuscript “Mon roman”.");
+  assert.equal(findSetting(modal, "Objet").controls[0].value, "Manuscript submission — Mon roman");
+});
+
+test("NewCourrierModal : un objet modifié manuellement est protégé lors du changement de locale", () => {
+  const { app, host } = createHost(null);
+  const modal = new NewCourrierModal(app, host, {
+    templateKey: "commercial",
+    title: "Mon roman",
+    objet: "Soumission éditoriale — Mon roman",
+    initialBody: "Corps français.",
+    submissionBodyForLocale: () => "Corps anglais.",
+    submissionSubjectForLocale: () => "Manuscript submission — Mon roman",
+  });
+  modal.contentEl = new FakeElement();
+  modal.onOpen();
+
+  const objet = findSetting(modal, "Objet").controls[0];
+  objet.change("Proposition de publication — Mon roman");
+  findSetting(modal, "Pays / langue du courrier").controls[0].select("en-US");
+
+  assert.equal(objet.value, "Proposition de publication — Mon roman");
+  assert.equal(modal.initialBody, "Corps anglais.");
+});
+
 test("NewCourrierModal : le prefill de locale initialise le dropdown, la date et la création", async () => {
   const { app, host } = createHost(null);
   const modal = new NewCourrierModal(app, host, { locale: "tr-TR", title: "Courrier turc" });

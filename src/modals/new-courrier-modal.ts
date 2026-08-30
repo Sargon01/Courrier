@@ -21,6 +21,8 @@ export interface NewCourrierPrefill {
   title?: string;
   objet?: string;
   initialBody?: string;
+  submissionBodyForLocale?: (locale: LetterLocale) => string;
+  submissionSubjectForLocale?: (locale: LetterLocale) => string;
   /** Dossier de destination par défaut (Lot 14C, ex. `Édition/Soumissions`
    * pour une soumission) — reste un simple point de départ, toujours
    * modifiable avant de créer le courrier. Chaîne vide ou absente : la
@@ -92,6 +94,8 @@ export class NewCourrierModal extends Modal {
   private folderPath: string;
   private templatePath = "";
   private initialBody: string | undefined;
+  private submissionBodyForLocale: NewCourrierPrefill["submissionBodyForLocale"];
+  private submissionSubjectForLocale: NewCourrierPrefill["submissionSubjectForLocale"];
   private pieceJointes: string[] | undefined;
   private submissionProjectName: string | undefined;
   private modelOrigin: string | undefined;
@@ -105,6 +109,9 @@ export class NewCourrierModal extends Modal {
   private expediteurControl: { setValue(v: string): unknown } | null = null;
   private destinataireControl: { setValue(v: string): unknown } | null = null;
   private localeControl: { setValue(v: string): unknown } | null = null;
+  private objetControl: { setValue(v: string): unknown } | null = null;
+  private objetWasManuallyEdited = false;
+  private updatingObjetControl = false;
   private localeIsExplicit: boolean;
   private dateControl: { setValue(v: string): unknown } | null = null;
   private dateWasManuallyEdited = false;
@@ -122,6 +129,8 @@ export class NewCourrierModal extends Modal {
     this.title = prefill.title ?? "";
     this.objet = prefill.objet ?? "";
     this.initialBody = prefill.initialBody;
+    this.submissionBodyForLocale = prefill.submissionBodyForLocale;
+    this.submissionSubjectForLocale = prefill.submissionSubjectForLocale;
     this.pieceJointes = prefill.pieceJointes;
     this.submissionProjectName = prefill.submissionProjectName;
     this.modelOrigin = prefill.modelOrigin;
@@ -257,9 +266,11 @@ export class NewCourrierModal extends Modal {
     }
 
     new Setting(contentEl).setName("Objet").addText((text) => {
+      this.objetControl = text;
       text.setValue(this.objet);
       text.onChange((value) => {
         this.objet = value;
+        if (!this.updatingObjetControl) this.objetWasManuallyEdited = true;
         this.updateWarning();
       });
     });
@@ -359,8 +370,23 @@ export class NewCourrierModal extends Modal {
       this.date = newDate;
       this.dateControl?.setValue(newDate);
     }
+    if (this.submissionBodyForLocale) this.initialBody = this.submissionBodyForLocale(this.locale);
+    if (this.submissionSubjectForLocale && !this.objetWasManuallyEdited) {
+      this.objet = this.submissionSubjectForLocale(this.locale);
+      this.setObjetControlValue(this.objet);
+      this.updateWarning();
+    }
     this.refreshSelectedExpediteurForLocale();
     this.refreshSelectedDestinataireForLocale();
+  }
+
+  private setObjetControlValue(value: string): void {
+    this.updatingObjetControl = true;
+    try {
+      this.objetControl?.setValue(value);
+    } finally {
+      this.updatingObjetControl = false;
+    }
   }
 
   private applyRecipientLocalePreference(contact: Contact): void {

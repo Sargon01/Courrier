@@ -5,7 +5,7 @@ const isCompiledTest = import.meta.url.includes("/.test-dist/");
 const compiledModule = (path) => new URL(`../.test-dist/${path}`, import.meta.url).href;
 const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path);
 
-const { createSubmissionDraft, buildSubmissionBody, resolveSubmissionFolderPath, exportSubmissionDocx, markApiSubmissionAsSent } = await import(modulePath("src/api.js"));
+const { createSubmissionDraft, buildSubmissionBody, buildSubmissionSubject, resolveSubmissionFolderPath, exportSubmissionDocx, markApiSubmissionAsSent } = await import(modulePath("src/api.js"));
 const { extractFrontmatter, extractBody } = await import(modulePath("src/utils/frontmatter.js"));
 const { TEMPLATES } = await import(modulePath("src/constants.js"));
 const { createFakeVault } = await import("./helpers/fake-vault.js");
@@ -113,6 +113,49 @@ test("buildSubmissionBody : champs facultatifs absents — jamais de ligne vide 
   assert.match(body, /Seul le titre/);
   assert.ok(!body.includes("undefined"));
   assert.ok(!/\n\n\n/.test(body), "pas de double ligne vide pour un champ absent");
+});
+
+test("buildSubmissionBody : les six locales utilisent leur texte éditorial", () => {
+  const data = {
+    titre: "Mon roman",
+    genre: "roman",
+    nombreMots: 42000,
+    synopsis: "Une histoire.",
+    manuscritPath: "Manuscrit.md",
+    documentExportePath: "Roman.docx",
+  };
+  const expected = {
+    "fr-FR": ["Je vous soumets mon manuscrit", "Synopsis :", "Manuscrit :", "Document déjà exporté :", "Je reste à votre disposition"],
+    "en-GB": ["I am submitting my manuscript", "Synopsis:", "Manuscript:", "Previously exported document:", "I would be pleased"],
+    "en-US": ["I am submitting my manuscript", "Synopsis:", "Manuscript:", "Previously exported document:", "I would be happy"],
+    "de-DE": ["Hiermit reiche ich mein Manuskript", "Wörtern", "Manuskript:", "Bereits exportiertes Dokument:", "Für Rückfragen"],
+    "es-ES": ["Le presento mi manuscrito", "Sinopsis:", "Manuscrito:", "Documento exportado anteriormente:", "Quedo a su disposición"],
+    "tr-TR": ["başlıklı manuskriptimi", "Özet:", "Manuskript:", "Daha önce dışa aktarılan belge:", "İhtiyaç duyabileceğiniz"],
+  };
+
+  for (const [locale, fragments] of Object.entries(expected)) {
+    const body = buildSubmissionBody(data, locale);
+    for (const fragment of fragments) assert.ok(body.includes(fragment), `${locale}: ${fragment}`);
+    assert.ok(!body.includes("undefined"));
+  }
+  assert.equal(buildSubmissionBody(data), buildSubmissionBody(data, "fr-FR"));
+});
+
+test("buildSubmissionBody : omet les champs facultatifs sans lignes artificielles", () => {
+  const body = buildSubmissionBody({ titre: "Titre" }, "en-US");
+  assert.ok(!body.includes("undefined"));
+  assert.ok(!body.includes("Manuscript:"));
+  assert.ok(!body.includes("\n\n\n"));
+});
+
+test("buildSubmissionSubject : localise le sujet avec repli français", () => {
+  const data = { titre: "Mon roman" };
+  assert.equal(buildSubmissionSubject(data), "Soumission éditoriale — Mon roman");
+  assert.equal(buildSubmissionSubject(data, "en-GB"), "Manuscript submission — Mon roman");
+  assert.equal(buildSubmissionSubject(data, "en-US"), "Manuscript submission — Mon roman");
+  assert.equal(buildSubmissionSubject(data, "de-DE"), "Manuskripteinreichung — Mon roman");
+  assert.equal(buildSubmissionSubject(data, "es-ES"), "Envío de manuscrito — Mon roman");
+  assert.equal(buildSubmissionSubject(data, "tr-TR"), "Manuskript gönderimi — Mon roman");
 });
 
 // --- pièces jointes / dossier de destination (Lot 14C, corrigé au Lot 14D) ---

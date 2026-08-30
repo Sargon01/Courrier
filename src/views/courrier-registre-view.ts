@@ -3,6 +3,7 @@ import { STATUTS, TEMPLATES } from "../constants.js";
 import { buildCourrierIndex, isOverdue, type CourrierIndexRow } from "../services/courrier-index.js";
 import { clearRelance, setRelance, updateStatut } from "../services/courrier-suivi.js";
 import { NewCourrierModal } from "../modals/new-courrier-modal.js";
+import { buildCourrierDashboardSummary, filterCourrierDashboardRows, type CourrierDashboardFilter } from "../services/courrier-dashboard.js";
 import type { ChronoHost } from "../services/chrono.js";
 import type { TemplateKey } from "../types.js";
 import { courrierMainViewType, renderCourrierNavigation } from "./courrier-navigation.js";
@@ -24,6 +25,7 @@ export class CourrierRegistreView extends ItemView {
   private filterText = "";
   private filterStatut = "";
   private filterModele = "";
+  private dashboardFilter: CourrierDashboardFilter = "all";
   private sortKey: SortKey = "date";
   private sortDir: 1 | -1 = -1;
   private tableContainer: HTMLElement | null = null;
@@ -79,6 +81,7 @@ export class CourrierRegistreView extends ItemView {
         if (target !== "registre") void this.leaf.setViewState({ type: courrierMainViewType(target), active: true });
       },
     });
+    this.renderDashboard(container);
 
     const toolbar = container.createDiv({ cls: "courrier-registre-toolbar" });
     this.actionButton(toolbar, "courrier-registre-btn mod-cta", "Nouveau courrier", () => this.openNewCourrierModal());
@@ -99,8 +102,9 @@ export class CourrierRegistreView extends ItemView {
     for (const statut of STATUTS) statutSelect.createEl("option", { value: statut, text: statut });
     statutSelect.value = this.filterStatut;
     statutSelect.addEventListener("change", () => {
+      this.dashboardFilter = "all";
       this.filterStatut = statutSelect.value;
-      this.renderTable();
+      this.render();
     });
 
     const modeleSelect = toolbar.createEl("select", { cls: "courrier-registre-select" });
@@ -117,7 +121,7 @@ export class CourrierRegistreView extends ItemView {
   }
 
   private getFilteredSortedRows(): CourrierIndexRow[] {
-    let rows = this.rows;
+    let rows = filterCourrierDashboardRows(this.rows, this.dashboardFilter);
     if (this.filterText) {
       const q = this.filterText.toLowerCase();
       rows = rows.filter(
@@ -128,6 +132,34 @@ export class CourrierRegistreView extends ItemView {
     if (this.filterModele) rows = rows.filter((r) => r.modele === this.filterModele);
 
     return [...rows].sort((a, b) => (a[this.sortKey] || "").localeCompare(b[this.sortKey] || "") * this.sortDir);
+  }
+
+  private renderDashboard(container: HTMLElement): void {
+    const summary = buildCourrierDashboardSummary(this.rows);
+    const dashboard = container.createDiv({ cls: "courrier-registre-dashboard" });
+    dashboard.createDiv({ cls: "courrier-registre-dashboard-title", text: "Vue d’ensemble" });
+    const items = dashboard.createDiv({ cls: "courrier-registre-dashboard-items" });
+    const cards: Array<{ filter: CourrierDashboardFilter; label: string; value: number }> = [
+      { filter: "all", label: "Tous", value: summary.total },
+      { filter: "to-send", label: "À envoyer", value: summary.toSend },
+      { filter: "waiting", label: "En attente", value: summary.waiting },
+      { filter: "overdue", label: "Relances en retard", value: summary.overdue },
+      { filter: "incomplete", label: "Incomplets", value: summary.incomplete },
+    ];
+
+    for (const card of cards) {
+      const button = items.createEl("button", {
+        cls: `courrier-registre-dashboard-card${card.filter === "overdue" && card.value > 0 ? " is-alert" : ""}${this.dashboardFilter === card.filter ? " is-active" : ""}`,
+        attr: { type: "button", "aria-pressed": this.dashboardFilter === card.filter ? "true" : "false" },
+      });
+      button.createSpan({ cls: "courrier-registre-dashboard-value", text: String(card.value) });
+      button.createSpan({ cls: "courrier-registre-dashboard-label", text: card.label });
+      button.addEventListener("click", () => {
+        this.dashboardFilter = card.filter;
+        this.filterStatut = "";
+        this.render();
+      });
+    }
   }
 
   private renderTable(): void {
@@ -142,7 +174,7 @@ export class CourrierRegistreView extends ItemView {
 
     const rows = this.getFilteredSortedRows();
     if (rows.length === 0) {
-      container.createDiv({ cls: "courrier-registre-empty" }).setText("Aucun courrier ne correspond à la recherche.");
+      container.createDiv({ cls: "courrier-registre-empty" }).setText("Aucun courrier ne correspond aux filtres.");
       return;
     }
 
