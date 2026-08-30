@@ -3,6 +3,7 @@ import { TEMPLATES } from "../constants.js";
 import { extractBody } from "../utils/frontmatter.js";
 import { nextChronoRef, type ChronoHost } from "./chrono.js";
 import { resolveExportPath, resolveFolderPath, sanitizeFileBaseName } from "../export/export-path.js";
+import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
 import type { CourrierFrontmatter, NewCourrierInput, TemplateKey } from "../types.js";
 
 export type CreateCourrierResult =
@@ -16,11 +17,13 @@ export type CreateCourrierResult =
  * `ensureContactsFolder`, qui reste spécifique aux contacts et n'est pas
  * touchée par ce lot (voir RECONSTRUCTION_PLAN.md, Lot 8 : "ne pas
  * appeler encore ensureContactsFolder() sauf nécessité réelle"). */
-async function ensureFolder(app: App, path: string): Promise<void> {
-  if (!path) return;
-  if (!app.vault.getAbstractFileByPath(path)) {
-    await app.vault.createFolder(path);
+async function ensureFolder(app: App, path: string): Promise<string> {
+  const normalized = normalizeSafeVaultPath(path);
+  if (!normalized) return "";
+  if (!app.vault.getAbstractFileByPath(normalized)) {
+    await app.vault.createFolder(normalized);
   }
+  return normalized;
 }
 
 /** Copie chaque pièce jointe sélectionnée dans le dossier demandé. Pour une
@@ -52,16 +55,19 @@ async function copyPieceJointes(
 ): Promise<string[]> {
   if (sourcePaths.length === 0) return [];
 
-  const destination = baseName ? resolveFolderPath(app, folderPath, `${baseName} - Pièces jointes`) : folderPath;
+  const destination = baseName ? resolveFolderPath(app, folderPath, `${baseName} - Pièces jointes`) : normalizeSafeVaultPath(folderPath);
   await ensureFolder(app, destination);
 
   const copiedPaths: string[] = [];
   for (const sourcePath of sourcePaths) {
-    const sourceFile = app.vault.getAbstractFileByPath(sourcePath);
+    const normalizedSource = tryNormalizeSafeVaultPath(sourcePath);
+    if (normalizedSource === null) continue;
+    const sourceFile = app.vault.getAbstractFileByPath(normalizedSource);
     if (!(sourceFile instanceof TFile)) continue;
     if (exportEditorialDocumentDocx && sourceFile.extension === "md") {
       const exportedPath = await exportEditorialDocumentDocx(sourceFile.path, destination, sourceFile.basename);
-      if (exportedPath) copiedPaths.push(exportedPath);
+      const normalizedExportedPath = exportedPath ? tryNormalizeSafeVaultPath(exportedPath) : null;
+      if (normalizedExportedPath) copiedPaths.push(normalizedExportedPath);
       continue;
     }
     const targetPath = resolveExportPath(app, destination, sourceFile.basename, sourceFile.extension);
@@ -85,8 +91,9 @@ function submissionFolderName(projectName: string, recipientName: string): strin
  * "modèle absent ou illisible géré proprement"). Réutilise `extractBody`
  * (Lot 2) — aucune nouvelle logique d'extraction de corps. */
 async function resolveTemplateBody(app: App, templatePath: string): Promise<string> {
-  if (!templatePath) return "";
-  const file = app.vault.getAbstractFileByPath(templatePath);
+  const normalized = tryNormalizeSafeVaultPath(templatePath);
+  if (!normalized) return "";
+  const file = app.vault.getAbstractFileByPath(normalized);
   if (!(file instanceof TFile)) return "";
   try {
     const content = await app.vault.read(file);
@@ -113,6 +120,7 @@ async function resolveTemplateBody(app: App, templatePath: string): Promise<stri
  * manuelle n'a été saisie. */
 export async function createNewCourrier(app: App, host: ChronoHost, input: NewCourrierInput): Promise<CreateCourrierResult> {
   try {
+    const initialFolderPath = normalizeSafeVaultPath(input.folderPath);
     const templateKey: TemplateKey = input.templateKey in TEMPLATES ? input.templateKey : "administratif";
     const template = TEMPLATES[templateKey];
 
@@ -124,7 +132,7 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
     const today = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
     const nowIso = new Date().toISOString();
 
-    let folderPath = input.folderPath;
+    let folderPath = initialFolderPath;
     let packageFolderPath: string | undefined;
     if (input.submissionProjectName?.trim()) {
       if (!folderPath) {
@@ -137,7 +145,7 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
         return { success: false, message: "Destinataire obligatoire — aucun dossier de soumission n'a été créé." };
       }
       await ensureFolder(app, folderPath);
-      const exactFolder = `${folderPath}/${submissionFolderName(input.submissionProjectName.trim(), recipientName)}`;
+      const exactFolder = normalizeSafeVaultPath(`${folderPath}/${submissionFolderName(input.submissionProjectName.trim(), recipientName)}`);
       const existing = app.vault.getAbstractFileByPath(exactFolder);
       if (existing && !input.forceNewSubmission) {
         return {
@@ -149,7 +157,7 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
       const submissionFolder = existing ? resolveFolderPath(app, folderPath, submissionFolderName(input.submissionProjectName.trim(), recipientName)) : exactFolder;
       await ensureFolder(app, submissionFolder);
       folderPath = submissionFolder;
-      packageFolderPath = `${submissionFolder}/Dossier à envoyer`;
+      packageFolderPath = normalizeSafeVaultPath(`${submissionFolder}/Dossier à envoyer`);
       await ensureFolder(app, packageFolderPath);
     }
     await ensureFolder(app, folderPath);
@@ -174,7 +182,10 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
       : await copyPieceJointes(app, folderPath, baseName, input.pieceJointes ?? []);
     if (packageFolderPath && input.exportManuscritDocx) {
       const manuscriptPath = await input.exportManuscritDocx(packageFolderPath, `Manuscrit - ${input.submissionProjectName}`);
-      if (manuscriptPath && !copiedPieceJointes.includes(manuscriptPath)) copiedPieceJointes.unshift(manuscriptPath);
+      const normalizedManuscriptPath = manuscriptPath ? tryNormalizeSafeVaultPath(manuscriptPath) : null;
+      if (normalizedManuscriptPath && !copiedPieceJointes.includes(normalizedManuscriptPath)) {
+        copiedPieceJointes.unshift(normalizedManuscriptPath);
+      }
     }
 
     const fm: CourrierFrontmatter = {

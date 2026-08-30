@@ -6,76 +6,65 @@ const compiledModule = (path) => new URL(`../.test-dist/${path}`, import.meta.ur
 const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path);
 
 const { CourrierSettingTab } = await import(modulePath("src/settings-tab.js"));
-const { DEFAULT_SETTINGS } = await import(modulePath("src/types.js"));
-const { FakeElement } = await import("./helpers/fake-dom.js");
 
-function createPlugin(overrides = {}) {
-  const saved = [];
-  return {
-    app: {},
-    manifest: {},
-    settings: { ...DEFAULT_SETTINGS, ...overrides },
-    async saveSettings() {
-      saved.push({ ...this.settings });
-    },
-    _saved: saved,
-  };
+function createTab() {
+  return new CourrierSettingTab({}, { settings: {}, saveSettings: async () => {} });
 }
 
-function openTab(plugin) {
-  const tab = new CourrierSettingTab({}, plugin);
-  tab.containerEl = new FakeElement();
-  tab.display();
-  return tab;
+function groups() {
+  return createTab().getSettingDefinitions();
 }
 
-function findSetting(tab, name) {
-  const setting = (tab.containerEl._settings ?? []).find((s) => s.name === name);
-  assert.ok(setting, `réglage "${name}" introuvable`);
-  return setting;
+function allDefinitions() {
+  return groups().flatMap((group) => group.items ?? []);
 }
 
-test("CourrierSettingTab : les 3 dossiers et police/taille sont présents (port fidèle de l'original)", () => {
-  const tab = openTab(createPlugin());
-  for (const name of ["Dossier des contacts", "Dossier des textes types (modèles)", "Dossier des archives", "Police de caractères", "Taille de la police"]) {
-    findSetting(tab, name);
-  }
+function control(key) {
+  return allDefinitions().find((definition) => definition.control?.key === key)?.control;
+}
+
+test("CourrierSettingTab : expose la configuration déclarative Obsidian 1.13", () => {
+  assert.equal(typeof createTab().getSettingDefinitions, "function");
+  assert.deepEqual(groups().map((group) => group.heading), ["Dossiers", "Design d'exportation (docx)", "Expéditeur par défaut"]);
 });
 
-test("CourrierSettingTab : les 10 champs d'identité d'expéditeur sont présents (Lot 13, nouveau par rapport à l'original)", () => {
-  const tab = openTab(createPlugin());
-  for (const name of [
-    "Nom", "Organisation", "Adresse", "Complément d'adresse", "Code postal", "Ville", "Pays (facultatif)",
-    "Lieu de signature", "Image d'en-tête (chemin, facultatif)", "Image de signature (chemin, facultatif)",
-  ]) {
-    findSetting(tab, name);
-  }
-});
-
-test("CourrierSettingTab : les valeurs actuelles des réglages sont préremplies", () => {
-  const plugin = createPlugin({ expediteurNom: "Mairie de Ville", contactsFolder: "Contacts perso" });
-  const tab = openTab(plugin);
-
-  assert.equal(findSetting(tab, "Nom").controls[0].value, "Mairie de Ville");
-  assert.equal(findSetting(tab, "Dossier des contacts").controls[0].value, "Contacts perso");
-});
-
-test("CourrierSettingTab : modifier un champ met à jour les réglages et les persiste", async () => {
-  const plugin = createPlugin();
-  const tab = openTab(plugin);
-
-  const nomControl = findSetting(tab, "Nom").controls[0];
-  await nomControl.change("Mairie de Test");
-
-  assert.equal(plugin.settings.expediteurNom, "Mairie de Test");
-  assert.equal(plugin._saved.length, 1);
-});
-
-test("settings-tab.ts : aucune API Electron, Node ou privée", async () => {
+test("CourrierSettingTab : ne définit plus display ni l'ancienne construction impérative", async () => {
   const { readFile } = await import("node:fs/promises");
   const base = isCompiledTest ? "../../src" : "../src";
   const source = await readFile(new URL(`${base}/settings-tab.ts`, import.meta.url), "utf8");
-  assert.ok(!/require\(\s*["']electron["']\s*\)/.test(source));
-  assert.ok(!/\bBrowserWindow\b/.test(source));
-  assert.ok(!/from\s+["']node:fs["']|require\(\s*["']fs["']\s*\)/.test(source));
+  assert.doesNotMatch(source, /display\(\): void|textSetting|new Setting/);
+});
+
+test("CourrierSettingTab : chaque clé éditable apparaît une seule fois, sans chrono", () => {
+  const keys = allDefinitions().map((definition) => definition.control?.key).filter(Boolean);
+  const expected = [
+    "contactsFolder", "modelesFolder", "archiveFolder", "fontFamily", "fontSize",
+    "expediteurNom", "expediteurOrganisation", "expediteurAdresse", "expediteurComplement",
+    "expediteurCodePostal", "expediteurVille", "expediteurPays", "expediteurLieuSignature",
+    "expediteurEnTeteImage", "expediteurSignatureImage",
+  ];
+  assert.deepEqual([...new Set(keys)], expected);
+  assert.equal(keys.includes("chrono"), false);
+  for (const key of expected) assert.equal(keys.filter((candidate) => candidate === key).length, 1);
+});
+
+test("CourrierSettingTab : types des contrôles et validateurs de chemins", () => {
+  for (const key of ["contactsFolder", "modelesFolder", "archiveFolder"]) {
+    assert.equal(control(key).type, "folder");
+    assert.equal(typeof control(key).validate, "function");
+  }
+  assert.equal(control("fontFamily").type, "text");
+  assert.equal(control("fontSize").type, "text");
+  for (const key of ["expediteurEnTeteImage", "expediteurSignatureImage"]) {
+    assert.equal(control(key).type, "file");
+    assert.equal(typeof control(key).validate, "function");
+  }
+});
+
+test("CourrierSettingTab : validate accepte les chemins valides et rejette les chemins dangereux", () => {
+  const validate = control("contactsFolder").validate;
+  assert.equal(validate(""), undefined);
+  assert.equal(validate("Ressources/Contacts"), undefined);
+  assert.match(validate("../Escape"), /chemin situé dans le coffre/);
+  assert.match(validate("/tmp/test"), /chemin situé dans le coffre/);
 });

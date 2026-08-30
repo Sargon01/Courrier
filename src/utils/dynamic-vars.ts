@@ -11,7 +11,9 @@ export type DynamicVarsContext = Record<string, unknown>;
  * quelconque) laisse le jeton `{{...}}` inchangé dans le texte, plutôt que
  * de le remplacer par une chaîne vide — ce qui permet de repérer les
  * variables non résolues dans le résultat final. Une valeur résolue mais
- * falsy (0, "", null) donne une chaîne vide, comme dans l'original. */
+ * falsy (0, "", null) donne une chaîne vide, comme dans l'original. Les
+ * valeurs primitives sont converties en chaîne ; les structures inattendues
+ * laissent le jeton inchangé. */
 export function replaceDynamicVars(text: string, dataContext: DynamicVarsContext): string {
   if (!text) return "";
   return text.replace(/\{\{([\w.]+)\}\}/g, (match: string, path: string) => {
@@ -23,15 +25,14 @@ export function replaceDynamicVars(text: string, dataContext: DynamicVarsContext
       val = next;
     }
     if (!val) return "";
-    // Les feuilles du contexte sont toujours des primitives en pratique
-    // (chaînes ou nombres — voir prepareExportData, pas encore portée à ce
-    // lot). Narrowing réel (pas une assertion) pour rester conforme à
-    // `no-base-to-string` sans désactiver la règle.
-    if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return String(val);
-    // Chemin jamais emprunté par les appelants réels de ce plugin — repli
-    // fidèle au comportement JavaScript non typé de l'original, qui
-    // stringifiait n'importe quelle valeur sans distinction de type.
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- repli documenté ci-dessus, jamais atteint en pratique
-    return String(val);
+    if (
+      typeof val === "string" ||
+      typeof val === "number" ||
+      typeof val === "boolean" ||
+      typeof val === "bigint"
+    ) {
+      return String(val);
+    }
+    return match;
   });
 }

@@ -29,8 +29,6 @@ function baseData(overrides = {}) {
     a: "",
     signatureImage: null,
     headerImage: null,
-    fontFamily: "Garamond",
-    fontSize: "22",
     ...overrides,
   };
 }
@@ -122,10 +120,11 @@ test("buildPrintHtml : alinéa (première ligne) appliqué seulement si style.al
   assert.ok(!withoutAlinea.includes("courrier-print-alinea"));
 });
 
-test("buildPrintHtml : la police et sa taille (réglages) sont posées en variables CSS sur la page", () => {
-  const html = buildPrintHtml(baseData({ fontFamily: "Times New Roman", fontSize: "24" }));
-  assert.ok(html.includes("--courrier-print-font-family: Times New Roman"));
-  assert.ok(html.includes("--courrier-print-font-size: 12pt"), "24 demi-points = 12pt");
+test("buildPrintHtml : aucun style inline ni élément style dans le HTML", () => {
+  const html = buildPrintHtml(baseData());
+  assert.doesNotMatch(html, /\sstyle=/i);
+  assert.doesNotMatch(html, /<style\b/i);
+  assert.match(html, /class="courrier-print-page"/);
 });
 
 // --- caractères français et échappement HTML ---

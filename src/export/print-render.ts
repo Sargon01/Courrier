@@ -74,8 +74,6 @@ export interface PrintRenderData {
   a: string;
   signatureImage: DocxImage | null;
   headerImage: DocxImage | null;
-  fontFamily: string;
-  fontSize: string;
 }
 
 /** Convertit un bloc de corps (issu de `buildBodyParagraphBlocks`, Lot 4,
@@ -152,11 +150,9 @@ export function buildPrintHtml(data: PrintRenderData): string {
     .map((block) => blockToHtml(block, style.alinea, justify))
     .join("");
 
-  const rootStyle = `--courrier-print-font-family: ${escapeHtml(data.fontFamily || "Garamond")}; --courrier-print-font-size: ${parseInt(data.fontSize, 10) / 2 || 11}pt;`;
-
   if (style.isNote) {
     return (
-      `<div class="courrier-print-page courrier-print-note" style="${rootStyle}">` +
+      `<div class="courrier-print-page courrier-print-note">` +
       headerImg +
       `<h1 class="courrier-print-note-title">${escapeHtml(titreNote)}</h1>` +
       `<div class="courrier-print-meta">` +
@@ -171,7 +167,7 @@ export function buildPrintHtml(data: PrintRenderData): string {
   }
 
   return (
-    `<div class="courrier-print-page" style="${rootStyle}">` +
+    `<div class="courrier-print-page">` +
     headerImg +
     (mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : "") +
     `<div class="courrier-print-exp">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div>` +

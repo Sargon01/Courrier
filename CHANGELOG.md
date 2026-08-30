@@ -1,14 +1,28 @@
 # Changelog
 
-Toutes les modifications notables de ce projet sont documentées ici.
-Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/),
-versionnage [SemVer](https://semver.org/lang/fr/).
-
-## [Non publié]
+## [0.2.0] - Non publié
 
 ### Ajouté
-- Squelette de projet (Lot 0) : configuration TypeScript/esbuild/ESLint,
-  manifest, licence GPL-3.0, harnais de tests. Réécriture complète en
-  TypeScript modulaire à partir d'un plugin compilé récupéré (`main.js`
-  seul, sans source d'origine) — voir INVENTORY.md et RECONSTRUCTION_PLAN.md
-  pour le détail de la démarche et des décisions.
+
+- Réglages complets, contacts, registre et kanban.
+- Pièces jointes, soumissions et versions envoyées.
+- Impression/PDF robuste et garde-fous des chemins Vault.
+
+### Modifié
+
+- Code TypeScript modulaire.
+- Build de production minifié et dépôt sans artefacts compilés.
+- Settings API Obsidian 1.13.
+- Compatibilité minimale Obsidian 1.13.0.
+
+### Corrigé
+
+- Impression blanche.
+- Chemins hors Vault.
+- Persistance de chemins issus de callbacks externes.
+- Copies non destructrices des versions envoyées.
+
+## [0.1.0] - 2026-08-03
+
+- Première reconstruction TypeScript publiée sur GitHub.
+- Base initiale de Courrier.

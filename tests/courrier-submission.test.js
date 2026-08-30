@@ -44,6 +44,10 @@ test("getPieceJointes : absente — liste vide, sans lever", () => {
   assert.deepEqual(getPieceJointes({}), []);
 });
 
+test("getPieceJointes : filtre les chemins dangereux", () => {
+  assert.deepEqual(getPieceJointes({ pj: ["Documents/A.pdf", "../Escape.pdf", "/tmp/x.pdf"] }), ["Documents/A.pdf"]);
+});
+
 // --- addPieceJointe / removePieceJointe ---
 
 test("addPieceJointe : ajoute un chemin, jamais de doublon", async () => {
@@ -67,6 +71,20 @@ test("addPieceJointe : chemin vide ignoré", async () => {
   assert.equal(file.content, before);
 });
 
+test("addPieceJointe : chemin dangereux ignoré", async () => {
+  const file = letterFile("Demande.md", "modele: commercial\nobjet: Test\n");
+  const { app } = createFakeVault([file]);
+  await addPieceJointe(app, file, "../Escape.pdf");
+  assert.equal(Object.hasOwn(app.metadataCache.getFileCache(file)?.frontmatter ?? {}, "pj"), false);
+});
+
+test("addPieceJointe : chemin normalisable stocké normalisé", async () => {
+  const file = letterFile("Demande.md", "modele: commercial\nobjet: Test\n");
+  const { app } = createFakeVault([file]);
+  await addPieceJointe(app, file, "Documents//A.pdf");
+  assert.deepEqual(app.metadataCache.getFileCache(file).frontmatter.pj, ["Documents/A.pdf"]);
+});
+
 test("removePieceJointe : retire un chemin, supprime la clé si la liste devient vide", async () => {
   const file = letterFile("Demande.md", "modele: commercial\nobjet: Test\npj:\n  - A.docx\n");
   const { app } = createFakeVault([file]);
@@ -85,6 +103,13 @@ test("removePieceJointe : ne retire que le chemin demandé, garde le reste", asy
 
   const cache = app.metadataCache.getFileCache(file);
   assert.deepEqual(cache.frontmatter.pj, ["B.md"]);
+});
+
+test("removePieceJointe : cible normalisable retire la valeur normalisée", async () => {
+  const file = letterFile("Demande.md", "modele: commercial\nobjet: Test\npj:\n  - Documents/A.pdf\n");
+  const { app } = createFakeVault([file]);
+  await removePieceJointe(app, file, "Documents//A.pdf");
+  assert.equal(Object.hasOwn(app.metadataCache.getFileCache(file)?.frontmatter ?? {}, "pj"), false);
 });
 
 // --- resolveVersionsEnvoyeesFolder ---
@@ -154,6 +179,20 @@ test("markSubmissionAsSent : pièce jointe introuvable dans le coffre — ignor�
   const result = await withNotices(() => markSubmissionAsSent(app, file, { pj: ["Introuvable.docx"] }));
 
   assert.equal(result.success, true);
+});
+
+test("markSubmissionAsSent : dossier_a_envoyer dangereux ignoré sans activer le fallback historique", async () => {
+  const source = new TFile("Documents/A.pdf", "PDF");
+  const file = letterFile("Soumissions/Lettre.md", "modele: commercial\nobjet: Soumission\n");
+  const { app } = createFakeVault([source, file]);
+  const result = await withNotices(() => markSubmissionAsSent(app, file, {
+    dossier_a_envoyer: "../Escape",
+    pj: [source.path],
+  }));
+  assert.equal(result.success, true);
+  assert.ok(app.vault.getAbstractFileByPath("Versions envoyées/Lettre/Lettre.md"));
+  assert.equal(app.vault.getAbstractFileByPath("Versions envoyées/Lettre/Pièces jointes"), null);
+  assert.equal(app.vault.getAbstractFileByPath("../Escape"), null);
 });
 
 test("markSubmissionAsSent : archive la lettre source et tout le Dossier à envoyer sous le nom réel de la soumission", async () => {

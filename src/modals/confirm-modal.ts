@@ -27,12 +27,7 @@ export class ConfirmModal extends Modal {
       .addButton((btn) =>
         btn
           .setButtonText(this.confirmLabel)
-          // `setDestructive()` (remplaçant recommandé) exige Obsidian
-          // 1.13.0 ; `minAppVersion` reste à 1.7.2 pour ce lot plutôt que de
-          // le relever seulement pour un style de bouton — avertissement de
-          // dépréciation non bloquant accepté, même statut que l'unique
-          // avertissement déjà toléré depuis le Lot 6 (`prefer-create-el`).
-          .setWarning()
+          .setDestructive()
           .onClick(() => {
             const result = this.onConfirm();
             if (result instanceof Promise) result.catch((err: unknown) => console.error(err));

@@ -1,18 +1,18 @@
 import { parseYaml, type App, type TFile } from "obsidian";
 import type { CourrierFrontmatter } from "../types.js";
 
-/** Réplique `String(value).trim() === ''` (le test de "valeur vide" de
- * l'original) sans déclencher `no-base-to-string` : narrowing réel pour
- * les types usuels, repli documenté et explicitement toléré pour tout
- * autre type — jamais atteint par les appelants actuels du plugin, qui ne
- * passent que des chaînes ou `undefined` à `setSuiviField`. */
+/** Détermine si une valeur simple doit être traitée comme vide. */
 function isBlankValue(value: unknown): boolean {
-  if (value === undefined) return true;
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+  if (value === undefined || value === null) return true;
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+  ) {
     return String(value).trim() === "";
   }
-  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- repli fidèle à la coercition JS de l'original, jamais atteint en pratique
-  return String(value).trim() === "";
+  return false;
 }
 
 /** Lit un champ de suivi, avec repli sur l'ancien emplacement à la racine

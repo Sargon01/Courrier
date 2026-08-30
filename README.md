@@ -1,32 +1,45 @@
 # Courrier
 
-Plugin [Obsidian](https://obsidian.md) pour rédiger, suivre et exporter des courriers administratifs français (administratif officiel, commercial, particulier/LRAR, note de service) directement depuis vos notes.
+Courrier permet de rédiger, suivre et exporter des courriers administratifs français depuis des notes Markdown dans Obsidian.
+
+## Fonctionnalités
+
+- Création guidée de courriers.
+- Modèles administratif, commercial, particulier/LRAR et note de service.
+- Panneau contextuel, suivi des statuts et relances.
+- Registre et kanban.
+- Carnet de contacts local et modèles de texte Markdown.
+- Pièces jointes locales et versions envoyées pour les soumissions.
+- Export DOCX et impression / enregistrement PDF sur desktop.
+- Données conservées en Markdown et YAML dans le coffre.
 
 ## Installation manuelle
 
-1. Copier le dossier [`dist/courrier/`](dist/courrier) (ou, à défaut, `main.js`, `manifest.json` et `styles.css` pris individuellement à la racine du dépôt) dans `<votre coffre>/.obsidian/plugins/courrier/`.
-2. Recharger Obsidian (ou désactiver/réactiver les plugins communautaires).
-3. Activer **Courrier** dans Réglages → Plugins communautaires.
+Une release GitHub de Courrier fournit `main.js`, `manifest.json` et `styles.css`. Placez ces trois fichiers dans :
 
-## Principales fonctions
+`<votre coffre>/.obsidian/plugins/courrier/`
 
-- Panneau latéral lié au courrier actif : résumé, changement de statut, gestion de la relance, export, impression.
-- Création guidée d'un courrier (modèle, destinataire, objet, référence, contact facultatif).
-- Registre des courriers : recherche, filtres, tri, changement de statut et de relance en ligne.
-- Kanban des courriers, une colonne par statut, glisser-déposer pour changer de statut.
-- Carnet d'adresses local : créer, modifier, supprimer des contacts, sélectionnables à la création d'un courrier.
-- Export DOCX fidèle à la mise en page administrative française.
-- Impression / export PDF via la boîte de dialogue d'impression du système.
+Rechargez Obsidian, puis activez Courrier dans les plugins communautaires.
 
-## Stockage local
+## Développement
 
-Toutes les données vivent dans votre coffre, en frontmatter YAML — courriers et contacts sont de simples notes Markdown, rien n'est envoyé hors du coffre. Dossiers par défaut : contacts dans `Ressources/Contacts`, modèles de texte dans `Ressources/Modeles`, archives dans `Archives`.
+```sh
+npm ci
+npm run build
+```
 
-## Limites connues
+Le build génère `main.js` localement. Ce fichier n’est volontairement pas versionné.
 
-- Reconstruction en cours (voir `RECONSTRUCTION_PLAN.md`) : pas encore de publipostage, d'onglet de réglages, de pièces jointes, ni d'historique complet des changements de statut.
-- Version provisoire (`0.1.0`) — non publiée sur le catalogue communautaire Obsidian.
-- L'impression dépend de `window.print()` : indisponible dans certains contextes mobiles (le plugin le détecte et le signale proprement plutôt que d'échouer silencieusement).
+## Données et confidentialité
+
+Les données sont stockées localement dans le coffre, en Markdown et YAML. Aucun compte n’est nécessaire, aucune télémétrie n’est collectée et le plugin n’effectue aucun appel réseau. Courrier n’accède volontairement à aucun fichier hors du coffre.
+
+## Compatibilité
+
+- Obsidian 1.13.0 minimum.
+- Desktop et mobile pour les fonctions générales.
+- L’impression système et l’enregistrement PDF sont indisponibles sur mobile et sont signalés proprement.
+- L’export DOCX reste disponible selon les capacités actuelles du plugin.
 
 ## Licence
 

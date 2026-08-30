@@ -1,5 +1,6 @@
-import { PluginSettingTab, Setting, type App, type Plugin } from "obsidian";
+import { PluginSettingTab, type App, type Plugin, type SettingDefinitionItem } from "obsidian";
 import type { CourrierSettings } from "./types.js";
+import { normalizeSafeVaultPath, UnsafeVaultPathError } from "./utils/vault-path.js";
 
 /** Sous-ensemble minimal du plugin dont cet onglet a besoin, en plus de la
  * classe `Plugin` elle-même qu'exige `PluginSettingTab` (contrairement aux
@@ -10,18 +11,20 @@ export interface SettingsTabHost extends Plugin {
   saveSettings(): Promise<void>;
 }
 
-/** Seuls les réglages à valeur chaîne sont éditables via `textSetting` —
- * `chrono` (compteur numérique par année) n'a jamais eu de contrôle dans
- * l'onglet de réglages, fidèle à l'original (voir INVENTORY.md §12/§13). */
+/** Seuls les réglages à valeur chaîne disposent d'un contrôle déclaratif ;
+ * `chrono` reste un état interne du compteur annuel. */
 type StringSettingKey = Exclude<keyof CourrierSettings, "chrono">;
 
-/** Onglet de réglages (Lot 13) — restaure `CourrierSettingTab`
- * (reference/main.js lignes 937-996, absente de la reconstruction avant ce
- * lot, voir AUDIT-FIDELITE.md §7) : les 3 dossiers + police/taille sont un
- * port fidèle. La section « Expéditeur par défaut » est nouvelle par
- * rapport à l'original (qui n'avait aucune identité d'expéditeur globale)
- * — ajoutée pour résoudre le blocage réel constaté : sans elle, aucune UI
- * du plugin ne permet de saisir un expéditeur nulle part. */
+function validateVaultPath(value: string): string | void {
+  if (!value) return;
+  try {
+    normalizeSafeVaultPath(value);
+  } catch (error) {
+    if (error instanceof UnsafeVaultPathError) return "Utilisez un chemin situé dans le coffre.";
+    throw error;
+  }
+}
+
 export class CourrierSettingTab extends PluginSettingTab {
   private plugin: SettingsTabHost;
 
@@ -30,42 +33,60 @@ export class CourrierSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
+  getSettingDefinitions(): SettingDefinitionItem<StringSettingKey>[] {
+    const folder = (
+      name: string,
+      key: "contactsFolder" | "modelesFolder" | "archiveFolder",
+      placeholder: string,
+      desc?: string,
+    ) => ({ name, desc, control: { type: "folder" as const, key, placeholder, validate: validateVaultPath } });
+    const text = (
+      name: string,
+      key: StringSettingKey,
+      placeholder: string,
+      desc?: string,
+    ) => ({ name, desc, control: { type: "text" as const, key, placeholder } });
+    const pathText = (
+      name: string,
+      key: "expediteurEnTeteImage" | "expediteurSignatureImage",
+      placeholder: string,
+      desc: string,
+    ) => ({ name, desc, control: { type: "file" as const, key, placeholder, validate: validateVaultPath } });
 
-    this.textSetting(containerEl, "Dossier des contacts", "contactsFolder", "Ressources/Contacts");
-    this.textSetting(containerEl, "Dossier des textes types (modèles)", "modelesFolder", "Ressources/Modeles");
-    this.textSetting(containerEl, "Dossier des archives", "archiveFolder", "Archives");
-
-    new Setting(containerEl).setName("Design d'exportation (DOCX)").setHeading();
-    this.textSetting(containerEl, "Police de caractères", "fontFamily", "Garamond");
-    this.textSetting(containerEl, "Taille de la police", "fontSize", "22");
-
-    new Setting(containerEl)
-      .setName("Expéditeur par défaut")
-      .setDesc("Utilisé pour préremplir le champ expéditeur à la création d'un courrier, et comme repli à l'export/l'impression si un courrier ne précise pas le sien. Toujours modifiable courrier par courrier.")
-      .setHeading();
-    this.textSetting(containerEl, "Nom", "expediteurNom", "Mairie de Ville");
-    this.textSetting(containerEl, "Organisation", "expediteurOrganisation", "");
-    this.textSetting(containerEl, "Adresse", "expediteurAdresse", "1 place de la Mairie");
-    this.textSetting(containerEl, "Complément d'adresse", "expediteurComplement", "");
-    this.textSetting(containerEl, "Code postal", "expediteurCodePostal", "");
-    this.textSetting(containerEl, "Ville", "expediteurVille", "");
-    this.textSetting(containerEl, "Pays (facultatif)", "expediteurPays", "");
-    this.textSetting(containerEl, "Lieu de signature", "expediteurLieuSignature", "Hôtel de Ville");
-    this.textSetting(containerEl, "Image d'en-tête (chemin, facultatif)", "expediteurEnTeteImage", "Ressources/logo.png");
-    this.textSetting(containerEl, "Image de signature (chemin, facultatif)", "expediteurSignatureImage", "Ressources/signature.png");
-  }
-
-  private textSetting(containerEl: HTMLElement, name: string, key: StringSettingKey, placeholder: string): void {
-    new Setting(containerEl).setName(name).addText((text) => {
-      text.setPlaceholder(placeholder);
-      text.setValue(this.plugin.settings[key]);
-      text.onChange(async (value) => {
-        this.plugin.settings[key] = value;
-        await this.plugin.saveSettings();
-      });
-    });
+    return [
+      {
+        type: "group" as const,
+        heading: "Dossiers",
+        items: [
+          folder("Dossier des contacts", "contactsFolder", "Ressources/Contacts"),
+          folder("Dossier des textes types", "modelesFolder", "Ressources/Modeles", "Modèles Markdown proposés lors de la création d’un courrier."),
+          folder("Dossier des archives", "archiveFolder", "Archives"),
+        ],
+      },
+      {
+        type: "group" as const,
+        heading: "Design d'exportation (docx)",
+        items: [
+          text("Police de caractères", "fontFamily", "Garamond"),
+          text("Taille de la police", "fontSize", "22", "Valeur en demi-points : 22 correspond à 11 pt."),
+        ],
+      },
+      {
+        type: "group" as const,
+        heading: "Expéditeur par défaut",
+        items: [
+          text("Nom", "expediteurNom", "Mairie de Ville", "Utilisé pour préremplir le champ expéditeur à la création d'un courrier et comme repli à l'export ou à l'impression."),
+          text("Organisation", "expediteurOrganisation", ""),
+          text("Adresse", "expediteurAdresse", "1 place de la Mairie"),
+          text("Complément d'adresse", "expediteurComplement", ""),
+          text("Code postal", "expediteurCodePostal", ""),
+          text("Ville", "expediteurVille", ""),
+          text("Pays (facultatif)", "expediteurPays", ""),
+          text("Lieu de signature", "expediteurLieuSignature", "Hôtel de Ville"),
+          pathText("Image d'en-tête", "expediteurEnTeteImage", "Ressources/logo.png", "Chemin d'une image dans le coffre."),
+          pathText("Image de signature", "expediteurSignatureImage", "Ressources/signature.png", "Chemin d'une image dans le coffre."),
+        ],
+      },
+    ];
   }
 }

@@ -356,6 +356,72 @@ test("createNewCourrier : modèle absent — corps minimal, aucune erreur", asyn
   assert.equal(extractBody(result.file.content), "");
 });
 
+test("createNewCourrier : destination dangereuse rejetée avant chrono et mutation", async () => {
+  const { app } = createFakeVault([]);
+  const host = createHost({ 2026: 7 });
+  let saves = 0;
+  host.saveSettings = async () => { saves++; };
+  const before = { ...host.settings.chrono };
+
+  const result = await createNewCourrier(app, host, baseInput({ folderPath: "../Escape" }));
+
+  assert.equal(result.success, false);
+  assert.deepEqual(host.settings.chrono, before);
+  assert.equal(saves, 0);
+  assert.equal(app.vault.getMarkdownFiles().length, 0);
+  assert.equal(app.vault.getAbstractFileByPath("../Escape"), null);
+});
+
+test("createNewCourrier : modèle dangereux ignoré comme un modèle absent", async () => {
+  const { app } = createFakeVault([]);
+  const result = await createNewCourrier(app, createHost(), baseInput({ title: "Demande", templatePath: "../Template.md" }));
+  assert.equal(result.success, true);
+  assert.equal(extractBody(result.file.content), "");
+});
+
+test("createNewCourrier : destination normalisable stockée sous sa forme normalisée", async () => {
+  const { app } = createFakeVault([]);
+  const result = await createNewCourrier(app, createHost(), baseInput({ title: "Demande", folderPath: "Courriers//2026" }));
+  assert.equal(result.file.path, "Courriers/2026/Demande.md");
+});
+
+test("createNewCourrier : pièce jointe dangereuse ignorée, pièce valide conservée", async () => {
+  const source = new TFile("Documents/A.pdf", "PDF");
+  const { app } = createFakeVault([source]);
+  const result = await createNewCourrier(app, createHost(), baseInput({ title: "Demande", pieceJointes: [source.path, "../Escape.pdf"] }));
+  assert.equal(result.success, true);
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, ["Demande - Pièces jointes/A.pdf"]);
+});
+
+test("createNewCourrier : retour éditorial dangereux non persisté", async () => {
+  const source = new TFile("Documents/Synopsis.md", "Résumé");
+  const { app } = createFakeVault([source]);
+  const result = await createNewCourrier(app, createHost(), submissionInput([source.path], {
+    exportEditorialDocumentDocx: async () => "../Escape.docx",
+  }));
+  assert.equal(result.success, true);
+  assert.equal(Object.hasOwn(extractFrontmatter(result.file.content), "pj"), false);
+});
+
+test("createNewCourrier : retour éditorial normalisable persisté normalisé", async () => {
+  const source = new TFile("Documents/Synopsis.md", "Résumé");
+  const { app } = createFakeVault([source]);
+  const result = await createNewCourrier(app, createHost(), submissionInput([source.path], {
+    exportEditorialDocumentDocx: async () => "Dossier//Manuscrit.docx",
+  }));
+  assert.equal(result.success, true);
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, ["Dossier/Manuscrit.docx"]);
+});
+
+test("createNewCourrier : retour manuscrit dangereux non persisté", async () => {
+  const { app } = createFakeVault([]);
+  const result = await createNewCourrier(app, createHost(), submissionInput([], {
+    exportManuscritDocx: async () => "../Escape.docx",
+  }));
+  assert.equal(result.success, true);
+  assert.equal(Object.hasOwn(extractFrontmatter(result.file.content), "pj"), false);
+});
+
 test("createNewCourrier : modèle illisible — corps minimal, aucune erreur (échec de lecture capturé)", async () => {
   const template = new TFile("Ressources/Modeles/Illisible.md", "");
   const { app } = createFakeVault([template]);

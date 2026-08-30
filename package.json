@@ -1,12 +1,15 @@
 {
   "name": "courrier",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Courrier plugin development",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
-    "lint": "eslint . && tsc -noEmit -skipLibCheck",
+    "lint": "npm run lint:guards && npm run lint:css && npm run lint:release && eslint . && tsc -noEmit -skipLibCheck",
+    "lint:css": "node scripts/check-css-guards.mjs",
+    "lint:release": "node scripts/check-release-metadata.mjs",
+    "lint:guards": "node scripts/check-typescript-guards.mjs",
     "lint:obsidian": "eslint --config obsidian-review.config.mjs src",
     "test": "npm run test:compiled",
     "test:direct": "node --test tests/*.test.js",
@@ -22,7 +25,7 @@
     "esbuild": "^0.28.1",
     "eslint": "^10.8.0",
     "eslint-plugin-obsidianmd": "^0.4.1",
-    "obsidian": "latest",
+    "obsidian": "1.13.1",
     "typescript": "^5.0.0"
   },
   "dependencies": {}

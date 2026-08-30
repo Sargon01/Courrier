@@ -5,6 +5,7 @@ import { exportCourrierDocx, type ExportDocxResult } from "./export/docx-export.
 import { markSubmissionAsSent, type MarkAsSentResult } from "./services/courrier-submission.js";
 import { extractFrontmatter } from "./utils/frontmatter.js";
 import type { CourrierSettings } from "./types.js";
+import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "./utils/vault-path.js";
 
 /** Données transmises par un greffon compagnon (Lot 14B — intégration
  * Feuillets) pour préparer une soumission éditoriale. Contrat minimal,
@@ -105,7 +106,8 @@ export function buildSubmissionBody(data: SubmissionDraftData): string {
  * créer le courrier. */
 export function resolveSubmissionFolderPath(editionFolderPath: string | undefined): string {
   if (!editionFolderPath || !editionFolderPath.trim()) return "";
-  return `${editionFolderPath.trim()}/Soumissions`;
+  const editionPath = normalizeSafeVaultPath(editionFolderPath.trim());
+  return normalizeSafeVaultPath(`${editionPath}/Soumissions`);
 }
 
 /** API publique de Courrier (Lot 14B, voir `main.ts` : `plugin.api`, même
@@ -127,7 +129,9 @@ export interface CourrierPublicApi {
 type ApiHost = ChronoHost & { app: App; settings: CourrierSettings };
 
 async function submissionFile(host: ApiHost, filePath: string): Promise<{ file: TFile; fm: Record<string, unknown> } | null> {
-  const file = host.app.vault.getAbstractFileByPath(filePath);
+  const normalized = tryNormalizeSafeVaultPath(filePath);
+  if (!normalized) return null;
+  const file = host.app.vault.getAbstractFileByPath(normalized);
   if (!(file instanceof TFile)) return null;
   const cache = host.app.metadataCache.getFileCache(file);
   const fm = cache?.frontmatter ?? extractFrontmatter(await host.app.vault.read(file));
@@ -155,12 +159,19 @@ export function createSubmissionDraft(host: ChronoHost & { app: App }, data: Sub
     return { success: false, message: "Titre du manuscrit manquant — impossible de préparer une soumission." };
   }
 
+  let folderPath: string;
+  try {
+    folderPath = resolveSubmissionFolderPath(data.editionFolderPath);
+  } catch {
+    return { success: false, message: "Dossier Édition invalide — impossible de préparer la soumission." };
+  }
+
   new NewCourrierModal(host.app, host, {
     templateKey: "commercial",
     title: `Soumission — ${data.titre.trim()}`,
     objet: `Soumission éditoriale — ${data.titre.trim()}`,
     initialBody: buildSubmissionBody(data),
-    folderPath: resolveSubmissionFolderPath(data.editionFolderPath),
+    folderPath,
     submissionProjectName: data.titre.trim(),
     modelOrigin: "Modèle intégré par défaut",
     pieceJointes: data.pieceJointes,

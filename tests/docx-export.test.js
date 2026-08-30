@@ -254,6 +254,30 @@ test("loadDocxImage : chemin vide renvoie null immédiatement", async () => {
   assert.equal(await loadDocxImage(app, ""), null);
 });
 
+test("loadDocxImage : chemins dangereux ignorés", async () => {
+  const { app } = createFakeVault([]);
+  assert.equal(await loadDocxImage(app, "../image.png"), null);
+  assert.equal(await loadDocxImage(app, "/tmp/image.png"), null);
+});
+
+test("loadDocxImage : chemin normalisable charge l'image", async () => {
+  const image = new TFile("Images/signature.png", "");
+  image.binaryContent = new Uint8Array([1, 2, 3]);
+  const { app } = createFakeVault([image]);
+  const loaded = await loadDocxImage(app, "Images//signature.png");
+  assert.equal(loaded.ext, "png");
+  assert.deepEqual([...loaded.data], [1, 2, 3]);
+});
+
+test("exportCourrierDocx : dossier_a_envoyer dangereux bloque toute création", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\ndossier_a_envoyer: ../Escape\n", "Corps.");
+  const { app } = createFakeVault([file]);
+  const result = await exportCourrierDocx(app, settings(), file);
+  assert.equal(result.success, false);
+  assert.equal(app.vault.getAbstractFileByPath("../Escape/Demande.docx"), null);
+  assert.equal(app.vault.getAbstractFileByPath("Demande.docx"), null);
+});
+
 // --- erreur d'écriture ---
 
 test("exportCourrierDocx : échec d'écriture dans le coffre — capturé proprement, message d'erreur clair", async () => {

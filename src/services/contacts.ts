@@ -1,5 +1,6 @@
 import { Notice, TFile, TFolder, stringifyYaml, type App } from "obsidian";
 import type { Contact, CourrierSettings } from "../types.js";
+import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
 
 /** Crée le dossier des contacts s'il n'existe pas déjà — port fidèle de
  * `ensureContactsFolder` (reference/main.js lignes 1171-1176).
@@ -13,7 +14,7 @@ import type { Contact, CourrierSettings } from "../types.js";
  * `main.ts.onload`. La fonction elle-même reste un port fidèle — sans
  * effet si le dossier existe déjà. */
 export async function ensureContactsFolder(app: App, settings: CourrierSettings): Promise<void> {
-  const path = settings.contactsFolder;
+  const path = normalizeSafeVaultPath(settings.contactsFolder);
   if (!app.vault.getAbstractFileByPath(path)) {
     await app.vault.createFolder(path);
   }
@@ -26,7 +27,11 @@ export async function ensureContactsFolder(app: App, settings: CourrierSettings)
  * fichier `.md` sans frontmatter (cache sans `frontmatter`) est également
  * exclu du résultat, comme dans l'original. */
 export function getContactsFromFolder(app: App, settings: CourrierSettings): Contact[] {
-  const folder = app.vault.getAbstractFileByPath(settings.contactsFolder);
+  const folderPath = typeof settings.contactsFolder === "string"
+    ? tryNormalizeSafeVaultPath(settings.contactsFolder)
+    : null;
+  if (folderPath === null) return [];
+  const folder = app.vault.getAbstractFileByPath(folderPath);
   const contacts: Contact[] = [];
   if (folder instanceof TFolder) {
     for (const file of folder.children) {
@@ -51,18 +56,18 @@ export function getContactsFromFolder(app: App, settings: CourrierSettings): Con
  * `createNewCourrier` (voir INVENTORY.md §10), pas encore portée à ce
  * lot. */
 export async function saveContactToFile(app: App, settings: CourrierSettings, contact: Contact): Promise<TFile> {
-  const pathFolder = settings.contactsFolder;
+  const pathFolder = normalizeSafeVaultPath(settings.contactsFolder);
   if (!app.vault.getAbstractFileByPath(pathFolder)) {
     await app.vault.createFolder(pathFolder);
   }
   const nomValue = typeof contact.nom === "string" ? contact.nom : "";
   const safeName = (nomValue || "Nouveau contact").replace(/[\\/:*?"<>|]/g, "-").trim();
   let fileName = `${safeName}.md`;
-  let path = `${pathFolder}/${fileName}`;
+  let path = normalizeSafeVaultPath(pathFolder ? `${pathFolder}/${fileName}` : fileName);
   let counter = 1;
   while (app.vault.getAbstractFileByPath(path)) {
     fileName = `${safeName}-${counter}.md`;
-    path = `${pathFolder}/${fileName}`;
+    path = normalizeSafeVaultPath(pathFolder ? `${pathFolder}/${fileName}` : fileName);
     counter++;
   }
   const yaml = stringifyYaml(contact);

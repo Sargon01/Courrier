@@ -70,3 +70,16 @@ test("getTextTemplates : un fichier au chemin configuré comme modelesFolder (pa
   const { app } = createFakeVault([notAFolder]);
   assert.deepEqual(getTextTemplates(app, settingsWith()), []);
 });
+
+test("getTextTemplates : dossier dangereux ignoré", () => {
+  const { app } = createFakeVault([]);
+  assert.deepEqual(getTextTemplates(app, settingsWith("../Escape")), []);
+  assert.deepEqual(getTextTemplates(app, settingsWith("/tmp/Templates")), []);
+});
+
+test("getTextTemplates : forme normalisable retrouve le dossier réel", () => {
+  const root = new TFolder("Ressources/Modeles", []);
+  const file = new TFile("Ressources/Modeles/Relance.md", "");
+  const { app } = createFakeVault([root, file]);
+  assert.equal(getTextTemplates(app, settingsWith("Ressources//Modeles"))[0].path, "Ressources/Modeles/Relance.md");
+});

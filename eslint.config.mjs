@@ -3,6 +3,8 @@
 // clone le dépôt et lance eslint sans `npm install` au préalable, un
 // `import` vers une dépendance non installée fait planter le chargement
 // de la config elle-même — avant même d'analyser un seul fichier source.
+import tsParser from "@typescript-eslint/parser";
+
 const sharedGlobals = {
   // Browser (Courrier n'a plus aucune dépendance Electron — voir esbuild.config.mjs)
   window: "readonly",
@@ -53,11 +55,21 @@ const dummyRule = { create: () => ({}) };
 export default [
   {
     linterOptions: {
-      reportUnusedDisableDirectives: "off",
+      reportUnusedDisableDirectives: "error",
     },
   },
   {
     ignores: ["main.js", "main.js.map", "node_modules/", ".test-dist/", "coverage/"],
+  },
+  {
+    files: ["src/**/*.ts"],
+    languageOptions: {
+      parser: tsParser,
+      parserOptions: {
+        project: "./tsconfig.json",
+      },
+      globals: sharedGlobals,
+    },
   },
   {
     files: ["src/**/*.js", "scripts/**/*.mjs", "tests/**/*.js", "esbuild.config.mjs"],

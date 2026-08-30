@@ -1,0 +1,4 @@
+# Courrier est un plugin TypeScript.
+# Les tests JavaScript restent versionnés et examinables mais ne doivent
+# pas déterminer le langage principal affiché par GitHub.
+tests/**/*.js linguist-detectable=false

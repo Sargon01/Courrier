@@ -22,7 +22,7 @@ const options = {
   target: "es2018",
   outfile: "main.js",
   sourcemap: prod ? false : "inline",
-  minify: false, // code auditable — exigence de la revue Obsidian
+  minify: prod,
   logLevel: "info"
 };
 

@@ -2,6 +2,7 @@ import { Notice, Platform, type App, type TFile } from "obsidian";
 import { loadDocxImage, prepareExportData } from "./docx-export.js";
 import { validateBeforeExport } from "../services/validation.js";
 import { buildPrintHtml } from "./print-render.js";
+import { buildStandalonePrintDocument } from "./print-document.js";
 import type { CourrierSettings } from "../types.js";
 
 /** Résultat de la vérification de disponibilité de l'impression — jamais
@@ -25,13 +26,9 @@ export interface PrintAvailability {
  * ferait planter tout appel sans argument dans un environnement qui ne le
  * définit pas (le runtime de test `node --test`, notamment). `typeof
  * window !== "undefined"` teste l'existence du global sans jamais lever. */
-export function checkPrintAvailability(win?: { print?: unknown }): PrintAvailability {
+export function checkPrintAvailability(): PrintAvailability {
   if (Platform.isMobile) {
     return { available: false, reason: "L'impression n'est pas disponible sur mobile — utilisez un ordinateur pour enregistrer ce courrier en PDF." };
-  }
-  const target = win ?? (typeof window !== "undefined" ? window : undefined);
-  if (!target || typeof target.print !== "function") {
-    return { available: false, reason: "L'impression n'est pas disponible sur cette plateforme." };
   }
   return { available: true };
 }
@@ -84,8 +81,6 @@ export async function preparePrintView(app: App, settings: CourrierSettings, fil
       a: data.a,
       signatureImage,
       headerImage,
-      fontFamily: settings.fontFamily,
-      fontSize: settings.fontSize,
     });
 
     const project = typeof data.fm.projet === "string" ? data.fm.projet : "";
@@ -106,53 +101,9 @@ export async function preparePrintView(app: App, settings: CourrierSettings, fil
   }
 }
 
-const PRINT_AREA_CLASS = "courrier-print-area";
-const PRINT_BODY_CLASS = "courrier-printing";
-const PRINT_STYLE_CLASS = "courrier-print-runtime-style";
-
-/** Feuille minimale injectée avec la racine imprimable. Le rendu ne dépend
- * ainsi pas de la présence de `styles.css` dans le dossier du plugin
- * installé — cause vérifiée du PDF blanc dans le coffre réel. */
-const PRINT_RUNTIME_CSS = `
-.${PRINT_AREA_CLASS} {
-  display: block; position: fixed; left: -100000px; top: 0;
-  width: 210mm; height: auto; visibility: visible; opacity: 1;
-  overflow: visible; background: #fff; color: #000; pointer-events: none;
-}
-@media print {
-  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
-  body.${PRINT_BODY_CLASS} > :not(.${PRINT_AREA_CLASS}) { display: none !important; }
-  body.${PRINT_BODY_CLASS} > .${PRINT_AREA_CLASS} {
-    display: block !important; visibility: visible !important; opacity: 1 !important;
-    position: static !important; inset: auto !important; width: auto !important;
-    height: auto !important; overflow: visible !important; color: #000 !important;
-    background: #fff !important; pointer-events: auto !important;
-  }
-  body.${PRINT_BODY_CLASS} > .${PRINT_AREA_CLASS},
-  body.${PRINT_BODY_CLASS} > .${PRINT_AREA_CLASS} * {
-    visibility: visible !important; opacity: 1 !important; color: #000;
-  }
-  @page { size: A4; margin: 2cm; }
-}`;
-
-/** Insère le HTML préparé dans le conteneur d'impression — implémentation
- * par défaut, utilisée en production. `DOMParser` (API Web standard)
- * plutôt que `innerHTML` : les nœuds produits par `DOMParser` sont inertes
- * (un éventuel `<script>` n'exécute jamais, y compris après insertion dans
- * le document réel) — plus sûr, et évite l'écriture `innerHTML` que la
- * revue communautaire Obsidian signale. */
-function defaultInsertHtml(container: HTMLElement, html: string, doc: Document): void {
-  const parsed = new DOMParser().parseFromString(html, "text/html");
-  for (const node of Array.from(parsed.body.childNodes)) {
-    container.appendChild(doc.importNode(node, true));
-  }
-}
-
-export type HtmlInserter = (container: HTMLElement, html: string, doc: Document) => void;
-
 export interface PrintOptions {
   win?: {
-    print(): void;
+    print?(): void;
     focus?(): void;
     addEventListener(type: string, listener: () => void, options?: { once?: boolean }): void;
     requestAnimationFrame?: (callback: () => void) => number;
@@ -160,23 +111,62 @@ export interface PrintOptions {
     clearTimeout?: (id: number) => void;
   };
   doc?: Document;
-  insertHtml?: HtmlInserter;
 }
 
-function installRuntimePrintStyle(doc: Document): HTMLElement | null {
-  const existing = doc.querySelector ? doc.querySelector<HTMLElement>(`.${PRINT_STYLE_CLASS}`) : null;
-  if (existing) return existing;
-  if (!doc.head) return null;
-  const style = doc.createElement("style");
-  style.className = PRINT_STYLE_CLASS;
-  style.textContent = PRINT_RUNTIME_CSS;
-  doc.head.appendChild(style);
-  return style;
+interface PrintWindow {
+  print(): void;
+  focus?(): void;
+  addEventListener(type: string, listener: () => void, options?: { once?: boolean }): void;
+  requestAnimationFrame?: (callback: () => void) => number;
+  setTimeout?: (callback: () => void, delay: number) => number;
+  clearTimeout?: (id: number) => void;
 }
 
-async function waitForPrintAssets(doc: Document, area: HTMLElement): Promise<void> {
+interface PrintFrame extends HTMLIFrameElement {
+  srcdoc: string;
+}
+
+function createPrintFrame(doc: Document): { frame: PrintFrame; legacy: boolean } {
+  if (typeof doc.body.createEl === "function") {
+    const frame = doc.body.createEl("iframe", {
+      cls: "courrier-print-frame",
+      attr: { title: "Courrier à imprimer", "aria-hidden": "true" },
+    });
+    return { frame, legacy: false };
+  }
+  const createElement = Reflect.get(doc, "createElement");
+  if (typeof createElement !== "function") {
+    throw new Error("Le document actif ne fournit pas l'helper de création d'iframe.");
+  }
+  const frame = Reflect.apply(createElement, doc, ["iframe"]) as PrintFrame;
+  frame.className = "courrier-print-frame";
+  doc.body.appendChild(frame);
+  return { frame, legacy: true };
+}
+
+function removeExistingPrintFrame(doc: Document): void {
+  Array.from(doc.body.children)
+    .find((child) => child.className.split(" ").includes("courrier-print-frame"))
+    ?.remove();
+}
+
+async function waitForFrameLoad(frame: PrintFrame, win: NonNullable<PrintOptions["win"]>): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    let timer: number | undefined;
+    const finish = (): void => {
+      if (timer !== undefined) win.clearTimeout?.(timer);
+      resolve();
+    };
+    frame.addEventListener("load", finish, { once: true });
+    if (typeof win.setTimeout === "function") {
+      timer = win.setTimeout(() => reject(new Error("Le document d'impression n'a pas été chargé à temps.")), 3000);
+    }
+  });
+}
+
+async function waitForPrintAssets(doc: Document, win: PrintWindow): Promise<void> {
   const fontsReady = doc.fonts?.ready;
-  const images = Array.from(area.querySelectorAll?.("img") ?? []);
+  const images = Array.from(doc.images);
   const imagePromises = images.filter((image) => !image.complete).map(
     (image) => new Promise<void>((resolve) => {
       image.addEventListener("load", () => resolve(), { once: true });
@@ -184,10 +174,16 @@ async function waitForPrintAssets(doc: Document, area: HTMLElement): Promise<voi
     })
   );
   const assets = Promise.all([fontsReady ?? Promise.resolve(), ...imagePromises]).then(() => undefined);
+  if (typeof win.setTimeout !== "function" || typeof win.clearTimeout !== "function") {
+    await assets;
+    return;
+  }
+  const setTimeout = win.setTimeout;
+  const clearTimeout = win.clearTimeout;
   await new Promise<void>((resolve) => {
-    const timer = globalThis.setTimeout(resolve, 3000);
+    const timer = setTimeout(resolve, 3000);
     void assets.finally(() => {
-      globalThis.clearTimeout(timer);
+      clearTimeout(timer);
       resolve();
     });
   });
@@ -197,23 +193,8 @@ function hasPrintableContent(html: string): boolean {
   return /<img\b/i.test(html) || html.replace(/<[^>]*>/g, "").replace(/&nbsp;|\s/gi, "").length > 0;
 }
 
-/** Attend deux passages de la boucle de rendu avant de continuer — corrige
- * un échec constaté en Obsidian réel (jamais reproductible par les tests
- * Node seuls, qui n'ont pas de moteur de rendu) : `win.print()` était
- * jusqu'ici appelé dans le MÊME tick que l'insertion du HTML dans
- * `.courrier-print-area` (`insertHtml`, juste avant). Ce conteneur passe de
- * `display: none` à visible uniquement via `@media print` (voir
- * styles.css) — si Chromium/Electron démarre son pipeline d'impression
- * avant d'avoir posé la mise en page et peint ce nouveau contenu (images en
- * data URI comprises), la page imprimée sort vide ou tronquée. Deux
- * `requestAnimationFrame` imbriqués est le correctif standard pour cette
- * classe de bug (le premier rAF est planifié APRÈS le prochain style/layout
- * pass, mais peut encore précéder le paint réel ; le second garantit que ce
- * paint a bien eu lieu avant de poursuivre). `win.requestAnimationFrame`
- * est optionnel : un `win` de test qui ne le fournit pas (voir
- * `tests/print-view.test.js`) continue sans attendre, comme avant ce
- * correctif — seul le comportement en Obsidian réel change. */
-function waitForNextPaint(win: PrintOptions["win"]): Promise<void> {
+/** Attend deux passages de la boucle de rendu de la fenêtre imprimée. */
+function waitForNextPaint(win: PrintWindow): Promise<void> {
   return new Promise((resolve) => {
     const raf = win && win.requestAnimationFrame;
     if (!raf) {
@@ -228,14 +209,6 @@ function waitForNextPaint(win: PrintOptions["win"]): Promise<void> {
 
 export type PrintResult = { success: true } | { success: false; message: string };
 
-/** Retire tout conteneur d'impression déjà présent — filet de sécurité si
- * un `afterprint` précédent n'a jamais déclenché le nettoyage (voir
- * `printCourrier`). Toujours appelée avant de créer un nouveau conteneur :
- * jamais plus d'un `.courrier-print-area` dans le document à la fois. */
-function removeExistingPrintArea(doc: Document): void {
-  doc.body.querySelector(`.${PRINT_AREA_CLASS}`)?.remove();
-}
-
 /** Orchestration complète de l'impression / "enregistrement en PDF" —
  * remplace `exportCourrierPdf` (reference/main.js, Electron) par un flux
  * entièrement fondé sur l'API Web standard `window.print()` : Courrier ne
@@ -248,20 +221,17 @@ function removeExistingPrintArea(doc: Document): void {
  *     échec immédiat, aucune lecture de fichier, aucun rendu ;
  *  2. préparation + validation (`preparePrintView`) — échec immédiat, DOM
  *     jamais touché, `window.print()` jamais appelé ;
- *  3. création du conteneur d'impression (cachée à l'écran, visible
- *     uniquement via `@media print`, voir styles.css) et insertion du HTML
- *     préparé ;
- *  4. un unique appel à `window.print()` ;
- *  5. nettoyage du conteneur sur l'événement standard `afterprint` — qui se
+ *  3. création et chargement de l'iframe autonome ;
+ *  4. un unique appel à la fenêtre d'impression de l'iframe ;
+ *  5. nettoyage de l'iframe sur l'événement standard `afterprint` — qui se
  *     déclenche aussi bien après une impression réelle qu'après une
  *     annulation, garantissant le nettoyage dans les deux cas sans avoir à
  *     deviner l'issue de la boîte de dialogue système. */
 export async function printCourrier(app: App, settings: CourrierSettings, file: TFile, options: PrintOptions = {}): Promise<PrintResult> {
   const win = options.win ?? (typeof window !== "undefined" ? window : undefined);
   const doc = options.doc ?? (typeof document !== "undefined" ? document : undefined);
-  const insertHtml = options.insertHtml ?? defaultInsertHtml;
 
-  const availability = checkPrintAvailability(win);
+  const availability = checkPrintAvailability();
   if (!availability.available) {
     const message = availability.reason ?? "Impression indisponible.";
     new Notice(message, 6000);
@@ -284,43 +254,40 @@ export async function printCourrier(app: App, settings: CourrierSettings, file: 
     return { success: false, message };
   }
 
-  let printArea: HTMLElement | null = null;
-  let runtimeStyle: HTMLElement | null = null;
+  let frame: PrintFrame | null = null;
+  let frameWin: PrintWindow | null = null;
   let cleanupTimer: number | undefined;
   try {
-    removeExistingPrintArea(doc);
-    runtimeStyle = installRuntimePrintStyle(doc);
-    // `doc.createElement` (Web API standard) plutôt que le raccourci
-    // `createDiv()` d'Obsidian (suggéré par la revue automatisée, non
-    // bloquant — avertissement, pas erreur) : `doc` est un paramètre
-    // injectable par les tests (voir `PrintOptions.doc`), et `createDiv`
-    // n'existe que sur le `Document` réel d'Obsidian au runtime, jamais sur
-    // un faux `doc` de test. Ce conteneur est aussi attaché à la racine du
-    // document (hors de toute vue Obsidian), pas un enfant d'un conteneur
-    // existant — le cas d'usage visé par `createDiv()`.
-    printArea = doc.createElement("div");
-    printArea.className = PRINT_AREA_CLASS;
-    doc.body.appendChild(printArea);
+    removeExistingPrintFrame(doc);
+    const created = createPrintFrame(doc);
+    frame = created.frame;
+    const standaloneHtml = buildStandalonePrintDocument(prepared.html);
+    if (created.legacy) {
+      frame.srcdoc = standaloneHtml;
+      if (typeof win.print !== "function") throw new Error("La fenêtre d'impression de compatibilité ne fournit pas print().");
+      frameWin = { ...win, print: () => win.print?.() };
+    } else {
+      const loadPromise = waitForFrameLoad(frame, win);
+      frame.srcdoc = standaloneHtml;
+      await loadPromise;
+      const frameDoc = frame.contentDocument;
+      frameWin = frame.contentWindow;
+      if (!frameDoc || !frameWin) throw new Error("Le document autonome d'impression est indisponible.");
+      if (typeof frameWin.print !== "function") throw new Error("La fenêtre autonome d'impression ne fournit pas print().");
+      const fontFamily = settings.fontFamily.trim() || "Garamond";
+      const parsedFontSize = Number.parseInt(settings.fontSize, 10);
+      const fontSizePt = `${parsedFontSize > 0 ? parsedFontSize / 2 : 11}pt`;
+      frameDoc.documentElement.style.setProperty("--courrier-print-font-family", fontFamily);
+      frameDoc.documentElement.style.setProperty("--courrier-print-font-size", fontSizePt);
+      await waitForPrintAssets(frameDoc, frameWin);
+    }
 
-    insertHtml(printArea, prepared.html, doc);
-
-    // La zone est volontairement hors écran (et non plus `display:none`,
-    // voir styles.css) : cette lecture force le calcul de mise en page dans
-    // Chromium/Electron avant le changement de média de `window.print()`.
-    // Sans cela, Obsidian pouvait lancer la boîte système sur une page vide.
-    void printArea.offsetHeight;
-
-    await waitForPrintAssets(doc, printArea);
-
-    const area = printArea;
+    if (!frameWin) throw new Error("La fenêtre autonome d'impression est indisponible.");
     const cleanup = (): void => {
       if (cleanupTimer !== undefined) win.clearTimeout?.(cleanupTimer);
-      area.remove();
-      runtimeStyle?.remove();
-      doc.body.classList?.remove(PRINT_BODY_CLASS);
+      frame?.remove();
     };
-    doc.body.classList?.add(PRINT_BODY_CLASS);
-    win.addEventListener(
+    frameWin.addEventListener(
       "afterprint",
       cleanup,
       { once: true }
@@ -331,15 +298,13 @@ export async function printCourrier(app: App, settings: CourrierSettings, file: 
     // jamais retirée juste après `print()`.
     cleanupTimer = win.setTimeout?.(cleanup, 120000);
 
-    await waitForNextPaint(win);
-    win.focus?.();
+    await waitForNextPaint(frameWin);
+    frameWin.focus?.();
     new Notice(`Dans la boîte macOS, choisissez « Enregistrer au format PDF… » — nom conseillé : ${prepared.recommendedFileName} — destination : ${prepared.destinationFolderPath || "dossier du courrier"}.`, 10000);
-    win.print();
+    frameWin.print();
     return { success: true };
   } catch (err) {
-    printArea?.remove();
-    runtimeStyle?.remove();
-    doc.body.classList?.remove(PRINT_BODY_CLASS);
+    frame?.remove();
     console.error(err);
     const message = `Impression impossible : la fenêtre Obsidian n'a pas pu ouvrir la boîte système (${err instanceof Error ? err.message : String(err)}). Vous pouvez essayer la commande système Imprimer après avoir rouvert le courrier.`;
     new Notice(message, 8000);

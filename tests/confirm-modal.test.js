@@ -30,10 +30,22 @@ test("ConfirmModal : cliquer sur le bouton de confirmation appelle onConfirm et 
   modal.close = () => { closed = true; };
 
   const confirmBtn = modal.contentEl._settings.at(-1).controls.find((c) => c.text === "Supprimer");
+  assert.equal(confirmBtn.destructive, true);
+  assert.equal(confirmBtn.warning, undefined);
   confirmBtn.click();
 
   assert.equal(confirmed, true);
   assert.equal(closed, true);
+});
+
+test("ConfirmModal : une promesse de confirmation rejetée reste gérée après fermeture", async () => {
+  const { app } = createFakeVault([]);
+  let calls = 0;
+  const modal = openModal(app, "Supprimer ?", "Supprimer", async () => { calls++; throw new Error("échec simulé"); });
+  const confirmBtn = modal.contentEl._settings.at(-1).controls.find((c) => c.text === "Supprimer");
+  await assert.doesNotReject(async () => confirmBtn.click());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls, 1);
 });
 
 test("ConfirmModal : cliquer sur 'Annuler' n'appelle jamais onConfirm (annulation de suppression)", () => {

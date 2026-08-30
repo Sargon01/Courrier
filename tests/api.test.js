@@ -5,7 +5,7 @@ const isCompiledTest = import.meta.url.includes("/.test-dist/");
 const compiledModule = (path) => new URL(`../.test-dist/${path}`, import.meta.url).href;
 const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path);
 
-const { createSubmissionDraft, buildSubmissionBody, resolveSubmissionFolderPath } = await import(modulePath("src/api.js"));
+const { createSubmissionDraft, buildSubmissionBody, resolveSubmissionFolderPath, exportSubmissionDocx, markApiSubmissionAsSent } = await import(modulePath("src/api.js"));
 const { extractFrontmatter, extractBody } = await import(modulePath("src/utils/frontmatter.js"));
 const { TEMPLATES } = await import(modulePath("src/constants.js"));
 const { createFakeVault } = await import("./helpers/fake-vault.js");
@@ -128,6 +128,38 @@ test("resolveSubmissionFolderPath : dérive <editionFolderPath>/Soumissions du c
 
 test("resolveSubmissionFolderPath : chemin Édition absent — chaîne vide, jamais une erreur", () => {
   assert.equal(resolveSubmissionFolderPath(undefined), "");
+});
+
+test("resolveSubmissionFolderPath : rejette traversée, absolu POSIX et chemin Windows", () => {
+  assert.throws(() => resolveSubmissionFolderPath("../Projet"));
+  assert.throws(() => resolveSubmissionFolderPath("/tmp/Projet"));
+  assert.throws(() => resolveSubmissionFolderPath("C:\\Projet"));
+  assert.equal(resolveSubmissionFolderPath("Edition/Projet"), "Edition/Projet/Soumissions");
+});
+
+test("createSubmissionDraft : édition dangereuse échoue sans ouvrir la modale", async () => {
+  const { NewCourrierModal } = await import(modulePath("src/modals/new-courrier-modal.js"));
+  const host = createHost();
+  const originalOpen = NewCourrierModal.prototype.open;
+  let opened = false;
+  NewCourrierModal.prototype.open = function () { opened = true; };
+  try {
+    const result = createSubmissionDraft(host, { titre: "Livre", editionFolderPath: "../Projet" });
+    assert.equal(result.success, false);
+    assert.equal(opened, false);
+  } finally {
+    NewCourrierModal.prototype.open = originalOpen;
+  }
+});
+
+test("API publique : chemins de lettre dangereux retournent introuvable", async () => {
+  const host = createHost();
+  const exported = await exportSubmissionDocx(host, "../Lettre.md");
+  const sent = await markApiSubmissionAsSent(host, "/tmp/Lettre.md");
+  assert.equal(exported.success, false);
+  assert.match(exported.message, /introuvable/);
+  assert.equal(sent.success, false);
+  assert.match(sent.message, /introuvable/);
 });
 
 test("createSubmissionDraft : pièces jointes copiées dans un sous-dossier propre à la soumission, dossier Soumissions correct", async () => {

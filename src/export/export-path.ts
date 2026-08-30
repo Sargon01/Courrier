@@ -1,9 +1,11 @@
-import { normalizePath, type App } from "obsidian";
+import { type App } from "obsidian";
+import { normalizeSafeVaultPath } from "../utils/vault-path.js";
+
+export { UnsafeVaultPathError as UnsafeExportPathError } from "../utils/vault-path.js";
 
 /** Levée par `assertSafeVaultPath` — jamais rattrapée silencieusement,
  * toujours propagée jusqu'à l'orchestrateur d'export qui la transforme en
  * message utilisateur clair (voir `docx-export.ts`). */
-export class UnsafeExportPathError extends Error {}
 
 /** Nettoie un nom de fichier proposé — mêmes règles que
  * `saveContactToFile` (Lot 3) : caractères interdits du système de
@@ -25,20 +27,7 @@ export function sanitizeFileBaseName(name: string, fallback = "Courrier"): strin
  * un chemin dangereux ne doit jamais être silencieusement corrigé ou
  * ignoré. */
 export function assertSafeVaultPath(path: string): string {
-  // Vérifiés sur le chemin BRUT, avant normalisation : `normalizePath`
-  // (comportement documenté d'Obsidian) retire lui-même le `/` de tête,
-  // donc un test après normalisation ne détecterait jamais un chemin
-  // absolu POSIX qu'on lui aurait explicitement passé.
-  if (path.startsWith("/") || path.startsWith("\\") || /^[a-zA-Z]:/.test(path)) {
-    throw new UnsafeExportPathError(`Chemin d'export invalide (hors du coffre) : "${path}"`);
-  }
-  const normalized = normalizePath(path);
-  // `..` en revanche : `normalizePath` ne le résout ni ne le supprime, il
-  // survit intact à la normalisation — le vérifier après est fiable.
-  if (normalized.split("/").includes("..")) {
-    throw new UnsafeExportPathError(`Chemin d'export invalide (hors du coffre) : "${path}"`);
-  }
-  return normalized;
+  return normalizeSafeVaultPath(path);
 }
 
 /** Calcule un chemin d'export libre dans le coffre, sans jamais écraser un

@@ -8,6 +8,7 @@ import { getPieceJointes } from "../services/courrier-submission.js";
 import { validateBeforeExport } from "../services/validation.js";
 import { buildDocxBuffer } from "./docx-builder.js";
 import { resolveExportPath } from "./export-path.js";
+import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
 import type { CourrierFrontmatter, CourrierSettings, DocxImage, LetterTemplate, TemplateKey } from "../types.js";
 
 function asString(value: unknown): string {
@@ -163,12 +164,13 @@ export async function prepareExportData(app: App, settings: CourrierSettings, fi
  * absente ou illisible ne doit jamais faire échouer l'export du courrier,
  * seulement l'omettre — comportement d'origine préservé. */
 export async function loadDocxImage(app: App, imagePath: string): Promise<DocxImage | null> {
-  if (!imagePath) return null;
-  const abstractFile = app.vault.getAbstractFileByPath(imagePath);
+  const normalized = typeof imagePath === "string" ? tryNormalizeSafeVaultPath(imagePath) : null;
+  if (!normalized) return null;
+  const abstractFile = app.vault.getAbstractFileByPath(normalized);
   if (!(abstractFile instanceof TFile)) return null;
   try {
     const data = await app.vault.readBinary(abstractFile);
-    const lastExt = imagePath.split(".").pop()?.toLowerCase();
+    const lastExt = normalized.split(".").pop()?.toLowerCase();
     const ext: "png" | "jpeg" = lastExt === "jpg" || lastExt === "jpeg" ? "jpeg" : "png";
     return { data: new Uint8Array(data), ext };
   } catch {
@@ -242,7 +244,8 @@ export async function exportCourrierDocx(app: App, settings: CourrierSettings, f
       marginDxa: settings.marginDxa,
     });
 
-    const packagePath = asString(data.fm.dossier_a_envoyer);
+    const packagePathRaw = asString(data.fm.dossier_a_envoyer);
+    const packagePath = packagePathRaw ? normalizeSafeVaultPath(packagePathRaw) : "";
     const folderPath = packagePath || (file.parent ? file.parent.path : "");
     const projectName = asString(data.fm.projet);
     const recipientName = asString(data.fm.destinataire_nom) || asString(data.fm.destinataire).split("\n")[0];

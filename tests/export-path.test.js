@@ -5,7 +5,7 @@ const isCompiledTest = import.meta.url.includes("/.test-dist/");
 const compiledModule = (path) => new URL(`../.test-dist/${path}`, import.meta.url).href;
 const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path);
 
-const { sanitizeFileBaseName, assertSafeVaultPath, resolveExportPath, UnsafeExportPathError } = await import(
+const { sanitizeFileBaseName, assertSafeVaultPath, resolveExportPath, resolveFolderPath, UnsafeExportPathError } = await import(
   modulePath("src/export/export-path.js")
 );
 const { createFakeVault, TFile } = await import("./helpers/fake-vault.js");
@@ -47,6 +47,13 @@ test("assertSafeVaultPath : rejette un chemin absolu POSIX", () => {
 
 test("assertSafeVaultPath : rejette une lettre de lecteur Windows", () => {
   assert.throws(() => assertSafeVaultPath("C:\\Windows\\System32\\evil.docx"), UnsafeExportPathError);
+});
+
+test("export-path : réutilise le contrat de chemin sûr pour les dossiers et les séparateurs", () => {
+  const { app } = createFakeVault([]);
+  assert.equal(assertSafeVaultPath("A//B"), "A/B");
+  assert.throws(() => resolveFolderPath(app, "../Escape", "Dossier"), UnsafeExportPathError);
+  assert.throws(() => resolveFolderPath(app, "/tmp", "Dossier"), UnsafeExportPathError);
 });
 
 // --- resolveExportPath ---

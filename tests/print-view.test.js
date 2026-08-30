@@ -7,6 +7,7 @@ const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path
 
 const { Notice, Platform } = await import(isCompiledTest ? "obsidian" : compiledModule("node_modules/obsidian/index.js"));
 const { checkPrintAvailability, preparePrintView, printCourrier } = await import(modulePath("src/export/print-view.js"));
+const { buildStandalonePrintDocument } = await import(modulePath("src/export/print-document.js"));
 const { exportCourrierDocx } = await import(modulePath("src/export/docx-export.js"));
 const { DEFAULT_SETTINGS } = await import(modulePath("src/types.js"));
 const { createFakeVault, TFile } = await import("./helpers/fake-vault.js");
@@ -28,67 +29,65 @@ function withNotices(fn) {
   });
 }
 
-/** Faux document — juste assez de surface pour print-view.ts : création
- * d'éléments, attachement/retrait du body, un querySelector minimal. Pas
- * de DOMParser dans les tests : `insertHtml` est injecté et fait juste
- * "container.dataset.html = html" pour observer ce qui a été transmis,
- * sans dépendre d'un vrai moteur HTML (absent de Node). */
-function createFakeDoc() {
-  const body = {
-    children: [],
+function fakeInsertHtml() {}
+
+function createFakeDoc({ withFrameRaf = true, onFramePrint, missingDocument = false } = {}) {
+  const documentElement = {
     classNames: new Set(),
     classList: {
-      add(name) { body.classNames.add(name); },
-      remove(name) { body.classNames.delete(name); },
-      contains(name) { return body.classNames.has(name); },
-    },
-    appendChild(el) {
-      this.children.push(el);
-    },
-    querySelector(selector) {
-      const cls = selector.replace(/^\./, "");
-      return this.children.find((c) => c.className === cls) || null;
+      add(name) { documentElement.classNames.add(name); },
+      remove(name) { documentElement.classNames.delete(name); },
+      contains(name) { return documentElement.classNames.has(name); },
     },
   };
-  const doc = {
-    body,
-    head: {
-      children: [],
-      appendChild(el) { this.children.push(el); },
-    },
-    querySelector() { return null; },
-    createElement(tag) {
+  const body = {
+    children: [],
+    createEl(tag, options) {
+      assert.equal(tag, "iframe");
+      const frameListeners = {};
+      const frameWindow = createFakeWin({ withRaf: withFrameRaf, withTimers: true, onPrint: onFramePrint });
+      const frameDocument = {
+        documentElement: { style: { props: {}, setProperty(name, value) { this.props[name] = value; } } },
+        fonts: { ready: Promise.resolve() },
+        images: [],
+      };
       const el = {
-        tag,
-        className: "",
-        textContent: "",
-        style: { cssText: "" },
-        dataset: {},
-        children: [],
-        appendChild(child) {
-          this.children.push(child);
+        className: options.cls,
+        contentDocument: missingDocument ? null : frameDocument,
+        contentWindow: frameWindow.win,
+        addEventListener(type, listener) {
+          (frameListeners[type] ||= []).push(listener);
         },
         remove() {
           const idx = body.children.indexOf(el);
           if (idx !== -1) body.children.splice(idx, 1);
-          const headIdx = doc.head.children.indexOf(el);
-          if (headIdx !== -1) doc.head.children.splice(headIdx, 1);
         },
+        frameWindow,
       };
+      Object.defineProperty(el, "srcdoc", {
+        get: () => el._srcdoc || "",
+        set: (value) => {
+          el._srcdoc = value;
+          Promise.resolve().then(() => (frameListeners.load || []).forEach((listener) => listener()));
+        },
+      });
+      this.children.push(el);
       return el;
     },
-    importNode(node) {
-      return node;
+    appendChild(el) {
+      this.children.push(el);
     },
+  };
+  const doc = {
+    documentElement,
+    body,
+    head: { children: [] },
+    importNode(node) { return node; },
   };
   return { doc, body };
 }
 
-function fakeInsertHtml(container, html) {
-  container.dataset.html = html;
-}
-
-function createFakeWin({ hasPrint = true, withRaf = false, onPrint } = {}) {
+function createFakeWin({ hasPrint = true, withRaf = false, withTimers = false, onPrint } = {}) {
   const listeners = {};
   let printCalls = 0;
   const rafCalls = [];
@@ -96,7 +95,12 @@ function createFakeWin({ hasPrint = true, withRaf = false, onPrint } = {}) {
     addEventListener(type, listener) {
       (listeners[type] ||= []).push(listener);
     },
+    focus() {},
   };
+  if (withTimers) {
+    win.setTimeout = setTimeout;
+    win.clearTimeout = clearTimeout;
+  }
   if (hasPrint) {
     win.print = () => {
       printCalls += 1;
@@ -104,11 +108,6 @@ function createFakeWin({ hasPrint = true, withRaf = false, onPrint } = {}) {
     };
   }
   if (withRaf) {
-    // Asynchrone (microtask) plutôt que synchrone — comme le vrai
-    // `requestAnimationFrame`, jamais résolu dans le même tick que
-    // l'appel : un `waitForNextPaint` qui appellerait `print()` de façon
-    // synchrone malgré la présence de `requestAnimationFrame` passerait ce
-    // test à tort.
     win.requestAnimationFrame = (callback) => {
       rafCalls.push(callback);
       Promise.resolve().then(callback);
@@ -129,8 +128,7 @@ test("checkPrintAvailability : disponible sur bureau avec window.print présent"
   const previous = Platform.isMobile;
   Platform.isMobile = false;
   try {
-    const { win } = createFakeWin({ hasPrint: true });
-    assert.deepEqual(checkPrintAvailability(win), { available: true });
+    assert.deepEqual(checkPrintAvailability(), { available: true });
   } finally {
     Platform.isMobile = previous;
   }
@@ -140,8 +138,7 @@ test("checkPrintAvailability : indisponible sur mobile, message explicite", () =
   const previous = Platform.isMobile;
   Platform.isMobile = true;
   try {
-    const { win } = createFakeWin({ hasPrint: true });
-    const result = checkPrintAvailability(win);
+    const result = checkPrintAvailability();
     assert.equal(result.available, false);
     assert.match(result.reason, /mobile/i);
   } finally {
@@ -149,14 +146,11 @@ test("checkPrintAvailability : indisponible sur mobile, message explicite", () =
   }
 });
 
-test("checkPrintAvailability : indisponible si window.print n'existe pas, même sur bureau", () => {
+test("checkPrintAvailability : desktop ne dépend pas de window.print principal", () => {
   const previous = Platform.isMobile;
   Platform.isMobile = false;
   try {
-    const { win } = createFakeWin({ hasPrint: false });
-    const result = checkPrintAvailability(win);
-    assert.equal(result.available, false);
-    assert.match(result.reason, /disponible/i);
+    assert.deepEqual(checkPrintAvailability(), { available: true });
   } finally {
     Platform.isMobile = previous;
   }
@@ -185,6 +179,17 @@ test("preparePrintView : champ requis manquant bloque la préparation, aucun HTM
   assert.equal(result.success, false);
   assert.match(result.message, /Objet/);
   assert.equal(result.html, undefined);
+});
+
+test("buildStandalonePrintDocument : produit un document autonome complet", () => {
+  const html = buildStandalonePrintDocument("<div>Test</div>");
+  assert.match(html, /^<!doctype html>/i);
+  assert.match(html, /<meta charset="utf-8">/i);
+  assert.match(html, /<style>/i);
+  assert.match(html, /@page/);
+  assert.match(html, /<div>Test<\/div>/);
+  assert.doesNotMatch(html, /!important/);
+  assert.doesNotMatch(html, /<script\b/i);
 });
 
 // --- printCourrier : orchestration complète ---
@@ -227,7 +232,7 @@ test("printCourrier : validation appelée avant impression — champ manquant bl
   });
 });
 
-test("printCourrier : courrier valide — un conteneur créé, contenu inséré, impression appelée une seule fois", async () => {
+test("printCourrier : courrier valide — un iframe créé, impression isolée appelée une seule fois", async () => {
   const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps identifiable.");
   const { app } = createFakeVault([file]);
   const { doc, body } = createFakeDoc();
@@ -236,74 +241,115 @@ test("printCourrier : courrier valide — un conteneur créé, contenu inséré,
   const result = await printCourrier(app, settings(), file, { doc, win, insertHtml: fakeInsertHtml });
 
   assert.equal(result.success, true);
-  assert.equal(getPrintCalls(), 1, "window.print() appelé exactement une fois");
+  assert.equal(getPrintCalls(), 0, "window.print() principal jamais appelé");
   assert.equal(body.children.length, 1, "un seul conteneur d'impression");
-  assert.equal(body.children[0].className, "courrier-print-area");
-  assert.ok(body.children[0].dataset.html.includes("Corps identifiable"));
+  assert.equal(body.children[0].className, "courrier-print-frame");
+  assert.equal(body.children[0].frameWindow.getPrintCalls(), 1);
+  assert.ok(body.children[0].srcdoc.includes("Corps identifiable"));
 });
 
-test("printCourrier : au moment de print(), la racine est montée sous body, visible et l'interface est marquée pour être masquée", async () => {
+test("printCourrier : au moment de print(), seul le document iframe autonome est imprimé", async () => {
   const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps visible.");
   const { app } = createFakeVault([file]);
-  const { doc, body } = createFakeDoc();
   let stateAtPrint = null;
-  const { win } = createFakeWin({ onPrint: () => {
+  const { doc, body } = createFakeDoc({ onFramePrint: () => {
+    const frame = body.children[0];
     stateAtPrint = {
-      directChild: body.children[0]?.className,
-      runtimeCss: doc.head.children[0]?.textContent,
-      printingClass: body.classList.contains("courrier-printing"),
-      html: body.children[0]?.dataset.html,
+      stillPresent: body.children.includes(frame),
+      srcdoc: frame.srcdoc,
+      principalClassCount: doc.documentElement.classNames.size,
     };
   } });
+  const { win } = createFakeWin();
 
-  await printCourrier(app, settings(), file, { doc, win, insertHtml: fakeInsertHtml });
+  await printCourrier(app, settings(), file, { doc, win });
 
-  assert.equal(stateAtPrint.directChild, "courrier-print-area");
-  assert.match(stateAtPrint.runtimeCss, /visibility:\s*visible/);
-  assert.match(stateAtPrint.runtimeCss, /position:\s*static\s*!important/);
-  assert.equal(stateAtPrint.printingClass, true);
-  assert.match(stateAtPrint.html, /Corps visible/);
+  const frame = body.children[0];
+  assert.equal(frame.className, "courrier-print-frame");
+  assert.equal(frame.frameWindow.getPrintCalls(), 1);
+  assert.equal(stateAtPrint.stillPresent, true);
+  assert.match(stateAtPrint.srcdoc, /^<!doctype html>/i);
+  assert.match(stateAtPrint.srcdoc, /<style>/i);
+  assert.match(stateAtPrint.srcdoc, /courrier-print-page/);
+  assert.match(stateAtPrint.srcdoc, /Corps visible/);
+  assert.equal(stateAtPrint.principalClassCount, 0);
+});
+
+test("printCourrier : applique la typographie dynamique avec setCssProps", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
+  const { app } = createFakeVault([file]);
+  const { doc, body } = createFakeDoc();
+  let propsAtPrint = null;
+  const { win } = createFakeWin({
+    onPrint: () => { propsAtPrint = { ...body.children[0].contentDocument.documentElement.style.props }; },
+  });
+
+  await printCourrier(app, settings({ fontFamily: "Times New Roman", fontSize: "24" }), file, { doc, win, insertHtml: fakeInsertHtml });
+
+  propsAtPrint = body.children[0].contentDocument.documentElement.style.props;
+  assert.deepEqual(propsAtPrint, {
+    "--courrier-print-font-family": "Times New Roman",
+    "--courrier-print-font-size": "12pt",
+  });
+});
+
+test("printCourrier : typographie invalide utilise les valeurs par défaut", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
+  const { app } = createFakeVault([file]);
+  const { doc, body } = createFakeDoc();
+  let propsAtPrint = null;
+  const { win } = createFakeWin({
+    onPrint: () => { propsAtPrint = { ...body.children[0].contentDocument.documentElement.style.props }; },
+  });
+
+  await printCourrier(app, settings({ fontFamily: "", fontSize: "invalide" }), file, { doc, win, insertHtml: fakeInsertHtml });
+
+  propsAtPrint = body.children[0].contentDocument.documentElement.style.props;
+  assert.deepEqual(propsAtPrint, {
+    "--courrier-print-font-family": "Garamond",
+    "--courrier-print-font-size": "11pt",
+  });
 });
 
 test("printCourrier : requestAnimationFrame disponible — deux passages de rendu attendus avant window.print() (Lot 14D, correctif impression réelle)", async () => {
   const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
   const { app } = createFakeVault([file]);
-  const { doc } = createFakeDoc();
-  const { win, getPrintCalls, getRafCallCount } = createFakeWin({ withRaf: true });
-
-  const result = await printCourrier(app, settings(), file, { doc, win, insertHtml: fakeInsertHtml });
-
-  assert.equal(result.success, true);
-  assert.equal(getRafCallCount(), 2, "deux requestAnimationFrame imbriqués attendus avant l'impression");
-  assert.equal(getPrintCalls(), 1, "window.print() appelé une seule fois, après les deux passages de rendu");
-});
-
-test("printCourrier : requestAnimationFrame absent (win de test minimal) — impression toujours appelée, sans attente", async () => {
-  const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
-  const { app } = createFakeVault([file]);
-  const { doc } = createFakeDoc();
+  const { doc, body } = createFakeDoc({ withFrameRaf: true });
   const { win, getPrintCalls } = createFakeWin();
 
   const result = await printCourrier(app, settings(), file, { doc, win, insertHtml: fakeInsertHtml });
 
   assert.equal(result.success, true);
-  assert.equal(getPrintCalls(), 1, "comportement inchangé quand requestAnimationFrame n'est pas fourni");
+  assert.equal(getPrintCalls(), 0, "window.print() principal jamais appelé");
+  assert.equal(body.children[0].frameWindow.getRafCallCount(), 2, "deux requestAnimationFrame de l'iframe attendus");
+  assert.equal(body.children[0].frameWindow.getPrintCalls(), 1, "frameWin.print() appelé exactement une fois");
+});
+
+test("printCourrier : requestAnimationFrame absent (win de test minimal) — impression toujours appelée, sans attente", async () => {
+  const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
+  const { app } = createFakeVault([file]);
+  const { doc, body } = createFakeDoc({ withFrameRaf: false });
+  const { win, getPrintCalls } = createFakeWin();
+
+  const result = await printCourrier(app, settings(), file, { doc, win, insertHtml: fakeInsertHtml });
+
+  assert.equal(result.success, true);
+  assert.equal(getPrintCalls(), 0, "window.print() principal jamais appelé");
+  assert.equal(body.children[0].frameWindow.getPrintCalls(), 1, "frameWin.print() appelé une seule fois");
 });
 
 test("printCourrier : nettoyage du DOM après l'événement afterprint (impression ou annulation)", async () => {
   const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
   const { app } = createFakeVault([file]);
   const { doc, body } = createFakeDoc();
-  const { win, fireAfterPrint } = createFakeWin();
+  const { win } = createFakeWin();
 
   await printCourrier(app, settings(), file, { doc, win, insertHtml: fakeInsertHtml });
-  assert.equal(body.children.length, 1, "conteneur présent avant afterprint");
-  assert.equal(body.classList.contains("courrier-printing"), true, "interface masquée jusqu'à afterprint");
+  assert.equal(body.children.length, 1, "iframe présent avant afterprint");
 
-  fireAfterPrint();
+  body.children[0].frameWindow.fireAfterPrint();
 
-  assert.equal(body.children.length, 0, "conteneur retiré après afterprint");
-  assert.equal(body.classList.contains("courrier-printing"), false, "classe temporaire restaurée après impression");
+  assert.equal(body.children.length, 0, "iframe retiré après afterprint");
 });
 
 test("printCourrier : jamais plus d'un conteneur à la fois, même sans afterprint entre deux appels", async () => {
@@ -318,23 +364,20 @@ test("printCourrier : jamais plus d'un conteneur à la fois, même sans afterpri
   assert.equal(body.children.length, 1, "le second appel retire le conteneur du premier avant d'en créer un nouveau");
 });
 
-test("printCourrier : erreur de rendu — capturée proprement, conteneur nettoyé, impression jamais appelée", async () => {
+test("printCourrier : document iframe manquant — échec propre et iframe nettoyé", async () => {
   const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
   const { app } = createFakeVault([file]);
-  const { doc, body } = createFakeDoc();
+  const { doc, body } = createFakeDoc({ missingDocument: true });
   const { win, getPrintCalls } = createFakeWin();
-  const throwingInsert = () => {
-    throw new Error("Erreur de rendu simulée");
-  };
 
   await withNotices(async (notices) => {
-    const result = await printCourrier(app, settings(), file, { doc, win, insertHtml: throwingInsert });
+    const result = await printCourrier(app, settings(), file, { doc, win });
 
     assert.equal(result.success, false);
-    assert.match(result.message, /rendu simulée/);
+    assert.match(result.message, /document autonome/i);
     assert.equal(getPrintCalls(), 0, "impression jamais appelée après une erreur de rendu");
     assert.equal(body.children.length, 0, "conteneur nettoyé malgré l'erreur");
-    assert.ok(notices.some((m) => /Erreur/.test(m)));
+    assert.ok(notices.some((m) => /Impression impossible/.test(m)));
   });
 });
 
@@ -343,13 +386,14 @@ test("printCourrier : image de signature illisible n'empêche pas l'impression",
   sigFile.readBinaryShouldFail = true;
   const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\nsignature_image: Ressources/signature.png\n", "Corps.");
   const { app } = createFakeVault([sigFile, file]);
-  const { doc } = createFakeDoc();
+  const { doc, body } = createFakeDoc();
   const { win, getPrintCalls } = createFakeWin();
 
   const result = await printCourrier(app, settings(), file, { doc, win, insertHtml: fakeInsertHtml });
 
   assert.equal(result.success, true);
-  assert.equal(getPrintCalls(), 1);
+  assert.equal(getPrintCalls(), 0, "window.print() principal jamais appelé");
+  assert.equal(body.children[0].frameWindow.getPrintCalls(), 1);
 });
 
 // --- export DOCX toujours fonctionnel après ce lot ---

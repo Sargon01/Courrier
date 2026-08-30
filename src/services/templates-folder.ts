@@ -1,5 +1,6 @@
 import { TFile, TFolder, type App } from "obsidian";
 import type { CourrierSettings, TextTemplateEntry } from "../types.js";
+import { tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
 
 /** Liste récursive des modèles de texte (`.md`) sous le dossier configuré
  * — port fidèle de `getTextTemplates` (reference/main.js lignes
@@ -11,7 +12,10 @@ import type { CourrierSettings, TextTemplateEntry } from "../types.js";
  * homonymes, ni de tri — fidèle à l'original (voir INVENTORY.md §10) :
  * l'ordre est celui de `folder.children`, tel que rendu par Obsidian. */
 export function getTextTemplates(app: App, settings: CourrierSettings): TextTemplateEntry[] {
-  const folderPath = settings.modelesFolder;
+  const folderPath = typeof settings.modelesFolder === "string"
+    ? tryNormalizeSafeVaultPath(settings.modelesFolder)
+    : null;
+  if (folderPath === null) return [];
   const rootFolder = app.vault.getAbstractFileByPath(folderPath);
   const templates: TextTemplateEntry[] = [];
 

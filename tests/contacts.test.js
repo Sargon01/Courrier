@@ -9,6 +9,7 @@ const { ensureContactsFolder, getContactsFromFolder, saveContactToFile, updateCo
   modulePath("src/services/contacts.js")
 );
 const { createFakeVault, TFile, TFolder } = await import("./helpers/fake-vault.js");
+const { UnsafeVaultPathError } = await import(modulePath("src/utils/vault-path.js"));
 
 function settingsWith(contactsFolder = "Ressources/Contacts") {
   return { contactsFolder, modelesFolder: "Ressources/Modeles", archiveFolder: "Archives", chrono: {}, fontFamily: "Garamond", fontSize: "22", marginDxa: "1417" };
@@ -87,6 +88,30 @@ test("getContactsFromFolder : un fichier .md sans frontmatter est exclu", async 
   const settings = settingsWith();
 
   assert.deepEqual(getContactsFromFolder(app, settings), []);
+});
+
+test("getContactsFromFolder : dossier dangereux ignoré", () => {
+  const { app } = createFakeVault([]);
+  assert.deepEqual(getContactsFromFolder(app, settingsWith("../Escape")), []);
+});
+
+test("ensureContactsFolder : dossier dangereux rejeté avant toute création", async () => {
+  const { app } = createFakeVault([]);
+  await assert.rejects(() => ensureContactsFolder(app, settingsWith("../Escape")), UnsafeVaultPathError);
+  assert.equal(app.vault.getAbstractFileByPath("../Escape"), null);
+});
+
+test("saveContactToFile : dossier absolu rejeté avant toute écriture", async () => {
+  const { app } = createFakeVault([]);
+  await assert.rejects(() => saveContactToFile(app, settingsWith("/tmp/Contacts"), { nom: "Test" }), UnsafeVaultPathError);
+  assert.equal(app.vault.getAbstractFileByPath("/tmp/Contacts/Test.md"), null);
+});
+
+test("contactsFolder : forme normalisable utilisée pour lecture et écriture", async () => {
+  const { app } = createFakeVault([]);
+  await ensureContactsFolder(app, settingsWith("Ressources//Contacts"));
+  assert.ok(app.vault.getAbstractFileByPath("Ressources/Contacts") instanceof TFolder);
+  assert.deepEqual(getContactsFromFolder(app, settingsWith("Ressources//Contacts")), []);
 });
 
 // --- saveContactToFile (création) ---

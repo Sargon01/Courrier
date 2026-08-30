@@ -1,6 +1,7 @@
 import { Notice, TFile, TFolder, type App } from "obsidian";
 import { resolveExportPath, resolveFolderPath } from "../export/export-path.js";
 import type { CourrierFrontmatter } from "../types.js";
+import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
 
 /** `fm.pj` (Lot 14C) — toujours une LISTE de chemins vault désormais,
  * écart assumé avec l'original (`pj` texte libre avec syntaxe `[[lien]]`,
@@ -12,20 +13,22 @@ import type { CourrierFrontmatter } from "../types.js";
  * erreur. */
 export function getPieceJointes(fm: CourrierFrontmatter): string[] {
   const value: unknown = fm.pj;
-  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === "string" && v.trim() !== "");
-  if (typeof value === "string" && value.trim()) return [value.trim()];
-  return [];
+  const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return values
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    .map((v) => tryNormalizeSafeVaultPath(v.trim()))
+    .filter((v): v is string => v !== null && v !== "");
 }
 
 /** Ajoute une pièce jointe prévue — action explicite uniquement (bouton
  * "Ajouter" du panneau, ou chemins reçus de `createSubmissionDraft`,
  * Lot 14B/C) ; jamais de doublon. */
 export async function addPieceJointe(app: App, file: TFile, path: string): Promise<void> {
-  const trimmed = path.trim();
-  if (!trimmed) return;
+  const normalized = tryNormalizeSafeVaultPath(path.trim());
+  if (!normalized) return;
   await app.fileManager.processFrontMatter(file, (fm: CourrierFrontmatter) => {
     const current = getPieceJointes(fm);
-    if (!current.includes(trimmed)) current.push(trimmed);
+    if (!current.includes(normalized)) current.push(normalized);
     fm.pj = current;
     fm.updated = new Date().toISOString();
   });
@@ -36,8 +39,10 @@ export async function addPieceJointe(app: App, file: TFile, path: string): Promi
  * vide, même convention que `setSuiviField` (Lot 2) pour les valeurs
  * vides. */
 export async function removePieceJointe(app: App, file: TFile, path: string): Promise<void> {
+  const normalized = tryNormalizeSafeVaultPath(path.trim());
+  if (!normalized) return;
   await app.fileManager.processFrontMatter(file, (fm: CourrierFrontmatter) => {
-    const remaining = getPieceJointes(fm).filter((p) => p !== path);
+    const remaining = getPieceJointes(fm).filter((p) => p !== normalized);
     if (remaining.length > 0) fm.pj = remaining;
     else delete fm.pj;
     fm.updated = new Date().toISOString();
@@ -105,7 +110,7 @@ export async function markSubmissionAsSent(
   dates: { dateEnvoi?: string; dateRelance?: string } = {}
 ): Promise<MarkAsSentResult> {
   try {
-    const versionsRoot = resolveVersionsEnvoyeesFolder(file.path);
+    const versionsRoot = normalizeSafeVaultPath(resolveVersionsEnvoyeesFolder(file.path));
     if (!app.vault.getAbstractFileByPath(versionsRoot)) {
       await app.vault.createFolder(versionsRoot);
     }
@@ -121,11 +126,12 @@ export async function markSubmissionAsSent(
     const targetLetterPath = resolveExportPath(app, submissionFolder, isNestedSubmission ? "Lettre" : file.basename, "md");
     await app.vault.copy(file, targetLetterPath);
 
-    const packagePath = typeof fm.dossier_a_envoyer === "string" ? fm.dossier_a_envoyer : "";
+    const packagePathRaw = typeof fm.dossier_a_envoyer === "string" ? fm.dossier_a_envoyer : "";
+    const packagePath = packagePathRaw ? tryNormalizeSafeVaultPath(packagePathRaw) : null;
     if (packagePath) {
       const packageFolder = app.vault.getAbstractFileByPath(packagePath);
       if (packageFolder instanceof TFolder) {
-        const sentPackage = `${submissionFolder}/Dossier à envoyer`;
+        const sentPackage = normalizeSafeVaultPath(`${submissionFolder}/Dossier à envoyer`);
         await app.vault.createFolder(sentPackage);
         await copyFolderContents(app, packageFolder, sentPackage);
       }
@@ -135,7 +141,7 @@ export async function markSubmissionAsSent(
     // Les soumissions récentes ont déjà été copiées intégralement depuis
     // leur paquet ci-dessus ; ne pas recréer un faux « Pièces jointes »
     // dans l'archive. Ce repli préserve seulement les anciens courriers.
-    if (!packagePath && pieceJointes.length > 0) {
+    if (!packagePathRaw && pieceJointes.length > 0) {
       const pjFolder = resolveFolderPath(app, submissionFolder, "Pièces jointes");
       await app.vault.createFolder(pjFolder);
       for (const pjPath of pieceJointes) {
