@@ -39,7 +39,7 @@ export default class CourrierPlugin extends Plugin {
     this.registerView(VIEW_TYPE_COURRIER_KANBAN, (leaf) => new CourrierKanbanView(leaf, this));
     this.registerView(VIEW_TYPE_COURRIER_CONTACTS, (leaf) => new CourrierContactsView(leaf, this));
     this.addRibbonIcon("mail", "Courrier", () => {
-      void activateCourrierPanel(this.app);
+      void activateCourrierRegistre(this.app);
     });
 
     // Identifiants sans le nom du plugin (Obsidian garantit déjà l'absence

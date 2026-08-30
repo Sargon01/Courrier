@@ -1,9 +1,10 @@
-import { ItemView, TFile, type App, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, TFile, type App, type WorkspaceLeaf } from "obsidian";
 import { CONTACT_FIELDS } from "../constants.js";
 import { ensureContactsFolder, getContactsFromFolder, saveContactToFile, updateContactFile, deleteContactFile } from "../services/contacts.js";
 import { ContactModal } from "../modals/contact-modal.js";
 import { ConfirmModal } from "../modals/confirm-modal.js";
 import type { Contact, CourrierSettings } from "../types.js";
+import { courrierMainViewType, renderCourrierNavigation } from "./courrier-navigation.js";
 
 export const VIEW_TYPE_COURRIER_CONTACTS = "courrier-contacts-view";
 
@@ -48,21 +49,27 @@ export class CourrierContactsView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    // `ensureContactsFolder` appelée ici, et nulle part ailleurs (voir
-    // contacts.ts) : le dossier des contacts n'est créé qu'à l'ouverture
-    // réelle de cette vue — jamais au chargement du plugin (contrainte
-    // explicite de ce lot).
-    await ensureContactsFolder(this.app, this.plugin.settings);
-
-    // Mêmes 4 événements que le registre (Lot 9) et le kanban (Lot 11) :
-    // un rafraîchissement complet de la liste à chaque événement pertinent,
-    // jamais à chaque frappe de recherche. `registerEvent` : désabonnement
-    // automatique à la fermeture, aucune fuite possible.
     this.registerEvent(this.app.vault.on("create", () => this.refresh()));
     this.registerEvent(this.app.vault.on("rename", () => this.refresh()));
     this.registerEvent(this.app.vault.on("delete", () => this.refresh()));
     this.registerEvent(this.app.metadataCache.on("changed", () => this.refresh()));
-    await this.refresh();
+
+    this.render();
+
+    // `ensureContactsFolder` appelée ici, et nulle part ailleurs (voir
+    // contacts.ts) : le dossier des contacts n'est créé qu'à l'ouverture
+    // réelle de cette vue — jamais au chargement du plugin (contrainte
+    // explicite de ce lot).
+    try {
+      await ensureContactsFolder(this.app, this.plugin.settings);
+      await this.refresh();
+    } catch (error: unknown) {
+      this.contacts = [];
+      this.render();
+      console.error("Courrier: impossible d'initialiser le carnet d'adresses", error);
+      const detail = error instanceof Error ? error.message : String(error);
+      new Notice(`Impossible d'initialiser le carnet d'adresses : ${detail}`);
+    }
   }
 
   private async refresh(): Promise<void> {
@@ -74,6 +81,12 @@ export class CourrierContactsView extends ItemView {
     const container = this.contentEl;
     container.empty();
     container.addClass("courrier-contacts");
+    renderCourrierNavigation(container, {
+      active: "contacts",
+      onNavigate: (target) => {
+        if (target !== "contacts") void this.leaf.setViewState({ type: courrierMainViewType(target), active: true });
+      },
+    });
 
     const toolbar = container.createDiv({ cls: "courrier-contacts-toolbar" });
     this.actionButton(toolbar, "courrier-contacts-btn mod-cta", "Nouveau contact", () => this.openCreateModal());
@@ -186,8 +199,20 @@ export class CourrierContactsView extends ItemView {
    * vrai gestionnaire de clic encapsule une promesse qui ne peut plus être
    * attendue depuis son retour une fois branché sur un événement DOM. */
   private async createContact(contact: Contact): Promise<void> {
-    await saveContactToFile(this.app, this.plugin.settings, contact);
-    await this.refresh();
+    try {
+      const file = await saveContactToFile(this.app, this.plugin.settings, contact);
+      const created: Contact = { ...contact, _filePath: file.path };
+      this.contacts = [
+        ...this.contacts.filter((existing) => existing._filePath !== file.path),
+        created,
+      ];
+      this.renderList();
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error);
+      new Notice(`Impossible de créer le contact : ${detail}`);
+      console.error("Courrier: impossible de créer le contact", error);
+      throw error;
+    }
   }
 
   private async editContact(file: TFile, contact: Contact): Promise<void> {

@@ -5,6 +5,7 @@ import { clearRelance, setRelance, updateStatut } from "../services/courrier-sui
 import { NewCourrierModal } from "../modals/new-courrier-modal.js";
 import type { ChronoHost } from "../services/chrono.js";
 import type { TemplateKey } from "../types.js";
+import { courrierMainViewType, renderCourrierNavigation } from "./courrier-navigation.js";
 
 export const VIEW_TYPE_COURRIER_REGISTRE = "courrier-registre-view";
 
@@ -72,6 +73,12 @@ export class CourrierRegistreView extends ItemView {
     const container = this.contentEl;
     container.empty();
     container.addClass("courrier-registre");
+    renderCourrierNavigation(container, {
+      active: "registre",
+      onNavigate: (target) => {
+        if (target !== "registre") void this.leaf.setViewState({ type: courrierMainViewType(target), active: true });
+      },
+    });
 
     const toolbar = container.createDiv({ cls: "courrier-registre-toolbar" });
     this.actionButton(toolbar, "courrier-registre-btn mod-cta", "Nouveau courrier", () => this.openNewCourrierModal());

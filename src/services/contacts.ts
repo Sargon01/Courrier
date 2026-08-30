@@ -1,6 +1,36 @@
 import { Notice, TFile, TFolder, stringifyYaml, type App } from "obsidian";
-import type { Contact, CourrierSettings } from "../types.js";
-import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
+import { DEFAULT_SETTINGS, type Contact, type CourrierSettings } from "../types.js";
+import { normalizeSafeVaultPath } from "../utils/vault-path.js";
+
+export function resolveContactsFolderPath(settings: CourrierSettings): string {
+  const configured = typeof settings.contactsFolder === "string"
+    ? settings.contactsFolder.trim()
+    : "";
+  const raw = configured || DEFAULT_SETTINGS.contactsFolder;
+  return normalizeSafeVaultPath(raw);
+}
+
+async function ensureFolderPath(app: App, path: string): Promise<void> {
+  const existing = app.vault.getAbstractFileByPath(path);
+  if (existing instanceof TFolder) return;
+  if (existing) {
+    throw new Error(`Impossible de créer le dossier Contacts : "${path}" existe déjà et n'est pas un dossier.`);
+  }
+
+  try {
+    await app.vault.createFolder(path);
+    const created = app.vault.getAbstractFileByPath(path);
+    if (created instanceof TFolder) return;
+    if (created) {
+      throw new Error(`Impossible de créer le dossier Contacts : "${path}" existe déjà et n'est pas un dossier.`);
+    }
+  } catch (error: unknown) {
+    const after = app.vault.getAbstractFileByPath(path);
+    if (after instanceof TFolder) return;
+    if (error instanceof Error && error.message.trim().startsWith("Folder already exists")) return;
+    throw error;
+  }
+}
 
 /** Crée le dossier des contacts s'il n'existe pas déjà — port fidèle de
  * `ensureContactsFolder` (reference/main.js lignes 1171-1176).
@@ -14,9 +44,13 @@ import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vaul
  * `main.ts.onload`. La fonction elle-même reste un port fidèle — sans
  * effet si le dossier existe déjà. */
 export async function ensureContactsFolder(app: App, settings: CourrierSettings): Promise<void> {
-  const path = normalizeSafeVaultPath(settings.contactsFolder);
-  if (!app.vault.getAbstractFileByPath(path)) {
-    await app.vault.createFolder(path);
+  const path = resolveContactsFolderPath(settings);
+  const segments = path.split("/").filter((segment) => segment.length > 0);
+  let current = "";
+
+  for (const segment of segments) {
+    current = current ? `${current}/${segment}` : segment;
+    await ensureFolderPath(app, current);
   }
 }
 
@@ -27,10 +61,12 @@ export async function ensureContactsFolder(app: App, settings: CourrierSettings)
  * fichier `.md` sans frontmatter (cache sans `frontmatter`) est également
  * exclu du résultat, comme dans l'original. */
 export function getContactsFromFolder(app: App, settings: CourrierSettings): Contact[] {
-  const folderPath = typeof settings.contactsFolder === "string"
-    ? tryNormalizeSafeVaultPath(settings.contactsFolder)
-    : null;
-  if (folderPath === null) return [];
+  let folderPath: string;
+  try {
+    folderPath = resolveContactsFolderPath(settings);
+  } catch {
+    return [];
+  }
   const folder = app.vault.getAbstractFileByPath(folderPath);
   const contacts: Contact[] = [];
   if (folder instanceof TFolder) {
@@ -56,10 +92,8 @@ export function getContactsFromFolder(app: App, settings: CourrierSettings): Con
  * `createNewCourrier` (voir INVENTORY.md §10), pas encore portée à ce
  * lot. */
 export async function saveContactToFile(app: App, settings: CourrierSettings, contact: Contact): Promise<TFile> {
-  const pathFolder = normalizeSafeVaultPath(settings.contactsFolder);
-  if (!app.vault.getAbstractFileByPath(pathFolder)) {
-    await app.vault.createFolder(pathFolder);
-  }
+  const pathFolder = resolveContactsFolderPath(settings);
+  await ensureContactsFolder(app, settings);
   const nomValue = typeof contact.nom === "string" ? contact.nom : "";
   const safeName = (nomValue || "Nouveau contact").replace(/[\\/:*?"<>|]/g, "-").trim();
   let fileName = `${safeName}.md`;

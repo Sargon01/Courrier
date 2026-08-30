@@ -5,6 +5,7 @@ const isCompiledTest = import.meta.url.includes("/.test-dist/");
 const compiledModule = (path) => new URL(`../.test-dist/${path}`, import.meta.url).href;
 const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path);
 
+const { Notice } = await import(isCompiledTest ? "obsidian" : compiledModule("node_modules/obsidian/index.js"));
 const { CourrierContactsView, activateCourrierContacts, VIEW_TYPE_COURRIER_CONTACTS } = await import(
   modulePath("src/views/courrier-contacts-view.js")
 );
@@ -16,13 +17,41 @@ function contactFile(path, yaml) {
   return new TFile(path, `---\n${yaml}---\n`);
 }
 
+test("CourrierContactsView : affiche la navigation commune avec Contacts actif", async () => {
+  const { view, contentEl, stateCalls } = createHarness();
+  await view.onOpen();
+  const navigation = allElements(contentEl).find((element) => element.classes.has("courrier-main-nav"));
+  assert.ok(navigation);
+  assert.ok(allElements(navigation).find((element) => element.text === "Contacts" && element.classes.has("is-active")));
+  buttonsOf(navigation).find((element) => element.text === "Kanban").events.get("click")();
+  await Promise.resolve();
+  assert.deepEqual(stateCalls, [{ type: "courrier-kanban-view", active: true }]);
+});
+
+test("CourrierContactsView : conserve toute sa coque quand aucun contact n'est enregistré", async () => {
+  const { view, contentEl } = createHarness({ files: [] });
+  await view.onOpen();
+
+  const navigation = allElements(contentEl).find((element) => element.classes.has("courrier-main-nav"));
+  assert.ok(navigation);
+  assert.equal(buttonsOf(navigation).length, 3);
+  assert.ok(buttonsOf(navigation).find((element) => element.text === "Contacts" && element.classes.has("is-active")));
+  assert.ok(buttonsOf(contentEl).find((element) => element.text === "Nouveau contact"));
+  assert.ok(allElements(contentEl).find((element) => element.tag === "input" && element.attributes.placeholder === "Rechercher un contact…"));
+  assert.ok(allElements(contentEl).find((element) => element.classes.has("courrier-contacts-empty") && element.text === "Aucun contact enregistré."));
+});
+
 function createHarness({ files = [], contactsFolder = "Ressources/Contacts" } = {}) {
   const { app: vaultApp, files: fileMap } = createFakeVault(files);
   const metadataBus = createFakeEventBus();
   const openedFiles = [];
+  const stateCalls = [];
   const leaf = {
     async openFile(file) {
       openedFiles.push(file);
+    },
+    async setViewState(state) {
+      stateCalls.push(state);
     },
   };
   const app = {
@@ -35,12 +64,13 @@ function createHarness({ files = [], contactsFolder = "Ressources/Contacts" } = 
   };
   const host = { settings: { contactsFolder, modelesFolder: "Ressources/Modeles", archiveFolder: "Archives", chrono: {}, fontFamily: "a", fontSize: "1", marginDxa: "1" } };
   const contentEl = new FakeElement();
-  const view = new CourrierContactsView({ app, contentEl }, host);
+  const view = new CourrierContactsView({ app, contentEl, setViewState: leaf.setViewState }, host);
   return {
     view,
     app,
     contentEl,
     openedFiles,
+    stateCalls,
     fireMetadataChanged: () => metadataBus.trigger("changed"),
     injectFileSilently: (file) => {
       fileMap.set(file.path, file);
@@ -107,6 +137,30 @@ test("CourrierContactsView : ouverture de la vue crée le dossier Contacts s'il 
   await view.onOpen();
 
   assert.ok(app.vault.getAbstractFileByPath("Ressources/Contacts") instanceof TFolder);
+});
+
+test("CourrierContactsView : une erreur d'initialisation conserve la coque et la navigation", async () => {
+  const { view, app, contentEl, stateCalls } = createHarness({ files: [] });
+  app.vault.createFolder = async () => { throw new Error("échec simulé"); };
+  const notices = [];
+  const previous = Notice.onCreate;
+  Notice.onCreate = (message) => notices.push(message);
+
+  try {
+    await view.onOpen();
+  } finally {
+    Notice.onCreate = previous;
+  }
+
+  assert.ok(allElements(contentEl).find((element) => element.classes.has("courrier-main-nav")));
+  assert.deepEqual(buttonsOf(contentEl).slice(0, 3).map((button) => button.text), ["Registre", "Kanban", "Contacts"]);
+  assert.ok(buttonsOf(contentEl).find((button) => button.text === "Nouveau contact"));
+  assert.ok(textsOf(contentEl).includes("Aucun contact enregistré."));
+  assert.deepEqual(notices, ["Impossible d'initialiser le carnet d'adresses : échec simulé"]);
+
+  buttonsOf(contentEl).find((button) => button.text === "Registre").events.get("click")();
+  await Promise.resolve();
+  assert.deepEqual(stateCalls, [{ type: "courrier-registre-view", active: true }]);
 });
 
 test("Le chargement du plugin ne crée jamais le dossier Contacts", async () => {
@@ -203,7 +257,7 @@ test("CourrierContactsView : contact complet n'est pas marqué incomplet", async
 
 // --- création ---
 
-test("CourrierContactsView : createContact enregistre un nouveau contact et rafraîchit la liste", async () => {
+test("CourrierContactsView : createContact affiche immédiatement le contact créé", async () => {
   const { view, contentEl } = createHarness({ files: [] });
   await view.onOpen();
   assert.equal(itemsOf(contentEl).length, 0);
@@ -212,6 +266,64 @@ test("CourrierContactsView : createContact enregistre un nouveau contact et rafr
 
   assert.equal(itemsOf(contentEl).length, 1);
   assert.ok(textsOf(contentEl).includes("Nouveau"));
+});
+
+test("CourrierContactsView : affiche la création même si le metadataCache est temporairement vide", async () => {
+  const folder = new TFolder("Ressources/Contacts", []);
+  const { view, app, contentEl } = createHarness({ files: [folder] });
+  await view.onOpen();
+
+  const cachedGetFileCache = app.metadataCache.getFileCache;
+  app.metadataCache.getFileCache = () => null;
+
+  await view.createContact({ nom: "Dupont", ville: "Paris" });
+
+  const file = app.vault.getAbstractFileByPath("Ressources/Contacts/Dupont.md");
+  assert.ok(file instanceof TFile);
+  assert.match(file.content, /nom: Dupont/);
+  assert.ok(textsOf(contentEl).includes("Dupont"));
+
+  app.metadataCache.getFileCache = cachedGetFileCache;
+  await view.refresh();
+  assert.equal(itemsOf(contentEl).length, 1);
+  assert.ok(textsOf(contentEl).includes("Dupont"));
+});
+
+test("CourrierContactsView : rend l'erreur de sauvegarde visible et la propage", async () => {
+  const folder = new TFolder("Ressources/Contacts", []);
+  const { view, app, contentEl } = createHarness({ files: [folder] });
+  await view.onOpen();
+  app.vault.create = async () => { throw new Error("Erreur écriture test"); };
+
+  const notices = [];
+  const previous = Notice.onCreate;
+  Notice.onCreate = (message) => notices.push(message);
+  try {
+    await assert.rejects(() => view.createContact({ nom: "Échec" }), /Erreur écriture test/);
+  } finally {
+    Notice.onCreate = previous;
+  }
+
+  assert.deepEqual(notices, ["Impossible de créer le contact : Erreur écriture test"]);
+  assert.equal(itemsOf(contentEl).length, 0);
+});
+
+test("CourrierContactsView : conserve les contacts existants et distingue les doublons par chemin", async () => {
+  const folder = new TFolder("Ressources/Contacts", []);
+  const existing = contactFile("Ressources/Contacts/Dupont.md", "nom: Dupont\n");
+  const { view, app, contentEl } = createHarness({ files: [folder, existing] });
+  await view.onOpen();
+
+  await view.createContact({ nom: "Martin", ville: "Lyon" });
+  await view.createContact({ nom: "Dupont", ville: "Marseille" });
+
+  const files = [
+    app.vault.getAbstractFileByPath("Ressources/Contacts/Dupont.md"),
+    app.vault.getAbstractFileByPath("Ressources/Contacts/Dupont-1.md"),
+  ];
+  assert.ok(files.every((file) => file instanceof TFile));
+  assert.equal(itemsOf(contentEl).length, 3);
+  assert.ok(textsOf(contentEl).includes("Martin"));
 });
 
 test("CourrierContactsView : bouton 'Nouveau contact' présent et cliquable sans lever", async () => {

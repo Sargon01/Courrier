@@ -4,6 +4,7 @@ import { buildCourrierIndex, isOverdue, type CourrierIndexRow } from "../service
 import { updateStatut } from "../services/courrier-suivi.js";
 import { NewCourrierModal } from "../modals/new-courrier-modal.js";
 import type { ChronoHost } from "../services/chrono.js";
+import { courrierMainViewType, renderCourrierNavigation } from "./courrier-navigation.js";
 
 export const VIEW_TYPE_COURRIER_KANBAN = "courrier-kanban-view";
 
@@ -63,6 +64,12 @@ export class CourrierKanbanView extends ItemView {
     const container = this.contentEl;
     container.empty();
     container.addClass("courrier-kanban");
+    renderCourrierNavigation(container, {
+      active: "kanban",
+      onNavigate: (target) => {
+        if (target !== "kanban") void this.leaf.setViewState({ type: courrierMainViewType(target), active: true });
+      },
+    });
 
     const toolbar = container.createDiv({ cls: "courrier-kanban-toolbar" });
     this.actionButton(toolbar, "courrier-kanban-btn mod-cta", "Nouveau courrier", () => this.openNewCourrierModal());

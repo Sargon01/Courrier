@@ -16,13 +16,28 @@ function letterFile(path, yaml) {
   return new TFile(path, `---\n${yaml}---\n\nCorps.`);
 }
 
+test("CourrierRegistreView : affiche la navigation commune avec Registre actif", async () => {
+  const { view, contentEl, stateCalls } = createHarness();
+  await view.onOpen();
+  const navigation = allElements(contentEl).find((element) => element.classes.has("courrier-main-nav"));
+  assert.ok(navigation);
+  assert.ok(allElements(navigation).find((element) => element.text === "Registre" && element.classes.has("is-active")));
+  buttonsOf(navigation).find((element) => element.text === "Kanban").events.get("click")();
+  await Promise.resolve();
+  assert.deepEqual(stateCalls, [{ type: "courrier-kanban-view", active: true }]);
+});
+
 function createHarness({ files = [] } = {}) {
   const { app: vaultApp, files: fileMap, setFrontmatter } = createFakeVault(files);
   const metadataBus = createFakeEventBus();
   const openedFiles = [];
+  const stateCalls = [];
   const leaf = {
     async openFile(file) {
       openedFiles.push(file);
+    },
+    async setViewState(state) {
+      stateCalls.push(state);
     },
   };
   const app = {
@@ -38,12 +53,13 @@ function createHarness({ files = [] } = {}) {
   };
   const contentEl = new FakeElement();
   const host = { settings: { chrono: {}, modelesFolder: "Ressources/Modeles", contactsFolder: "Ressources/Contacts", archiveFolder: "Archives", fontFamily: "Garamond", fontSize: "22", marginDxa: "1417" }, async saveSettings() {} };
-  const view = new CourrierRegistreView({ app, contentEl }, host);
+  const view = new CourrierRegistreView({ app, contentEl, setViewState: leaf.setViewState }, host);
   return {
     view,
     app,
     contentEl,
     openedFiles,
+    stateCalls,
     fireMetadataChanged: () => metadataBus.trigger("changed"),
     /** Insère un fichier directement dans le coffre SANS passer par
      * `vault.create` (qui déclenche automatiquement "create" et

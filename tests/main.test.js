@@ -8,21 +8,27 @@ const modulePath = (path) => isCompiledTest ? `../${path}` : compiledModule(path
 const { Notice, Platform } = await import(isCompiledTest ? "obsidian" : compiledModule("node_modules/obsidian/index.js"));
 const { default: CourrierPlugin } = await import(modulePath("src/main.js"));
 const { VIEW_TYPE_COURRIER_PANEL } = await import(modulePath("src/views/courrier-panel-view.js"));
+const { VIEW_TYPE_COURRIER_REGISTRE } = await import(modulePath("src/views/courrier-registre-view.js"));
 const { createFakeVault, TFile } = await import("./helpers/fake-vault.js");
 
 function createPlugin(activeFile, { withLeafSupport = false } = {}) {
   const { app: vaultApp } = createFakeVault(activeFile ? [activeFile] : []);
   const workspace = { getActiveFile: () => activeFile };
   if (withLeafSupport) {
-    let leaves = [];
+    const leaves = [];
     const revealed = [];
+    const makeLeaf = (type) => {
+      const leaf = { state: { type }, async setViewState(state) { leaf.state = state; if (!leaves.includes(leaf)) leaves.push(leaf); } };
+      leaves.push(leaf);
+      return leaf;
+    };
+    const rightLeaf = makeLeaf(VIEW_TYPE_COURRIER_PANEL);
     Object.assign(workspace, {
-      getLeavesOfType: () => leaves,
+      getLeavesOfType: (type) => leaves.filter((leaf) => leaf.state.type === type),
       getRightLeaf: () => {
-        const leaf = { async setViewState() {} };
-        leaves = [leaf];
-        return leaf;
+        return rightLeaf;
       },
+      getLeaf: () => makeLeaf(VIEW_TYPE_COURRIER_REGISTRE),
       revealLeaf: async (leaf) => {
         revealed.push(leaf);
       },
@@ -213,7 +219,7 @@ test("CourrierPanelView : la vue est enregistrée au chargement du plugin", asyn
   assert.ok(plugin._views?.[VIEW_TYPE_COURRIER_PANEL], "registerView doit avoir été appelé pour le panneau Courrier");
 });
 
-test("Ruban : une icône 'mail' ouvre le panneau Courrier", async () => {
+test("Ruban : une icône 'mail' ouvre le registre Courrier", async () => {
   const plugin = createPlugin(null, { withLeafSupport: true });
   await plugin.onload();
 
@@ -223,7 +229,8 @@ test("Ruban : une icône 'mail' ouvre le panneau Courrier", async () => {
   ribbonIcon.callback();
   await Promise.resolve(); // laisse activateCourrierPanel (fire-and-forget) s'exécuter
 
-  assert.equal(plugin.app.workspace._revealed.length, 1, "le ruban doit révéler le panneau");
+  assert.equal(plugin.app.workspace._revealed.length, 1, "le ruban doit révéler le registre");
+  assert.equal(plugin.app.workspace._revealed[0].state.type, VIEW_TYPE_COURRIER_REGISTRE);
 });
 
 test("commande 'open-panel' : ouvre le panneau Courrier, casse de phrase, sans le nom du plugin", async () => {
@@ -240,7 +247,7 @@ test("commande 'open-panel' : ouvre le panneau Courrier, casse de phrase, sans l
   assert.equal(plugin.app.workspace._revealed.length, 1);
 });
 
-test("Ruban et commande dédiée : aucun doublon de vue, même feuille révélée à chaque activation", async () => {
+test("Ruban et commande panneau : les deux entrées restent disponibles", async () => {
   const plugin = createPlugin(null, { withLeafSupport: true });
   await plugin.onload();
 
@@ -254,7 +261,9 @@ test("Ruban et commande dédiée : aucun doublon de vue, même feuille révélé
 
   const revealed = plugin.app.workspace._revealed;
   assert.equal(revealed.length, 2, "deux activations, mais...");
-  assert.equal(revealed[0], revealed[1], "...toujours la même feuille révélée, jamais une nouvelle");
+  assert.notEqual(revealed[0], revealed[1], "le registre et le panneau ont chacun leur rôle");
+  assert.equal(revealed[0].state.type, VIEW_TYPE_COURRIER_REGISTRE);
+  assert.equal(revealed[1].state.type, VIEW_TYPE_COURRIER_PANEL);
 });
 
 // --- "Nouveau courrier" (Lot 8) : commande dédiée ---

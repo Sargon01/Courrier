@@ -19,6 +19,37 @@
  * les variables natives d'Obsidian (`--text-*`, `--background-*`,
  * `--interactive-accent`), donc cohérentes en thème clair comme sombre. */
 
+.courrier-main-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.courrier-main-nav-btn {
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-muted);
+  background: transparent;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.courrier-main-nav-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.courrier-main-nav-btn.is-active {
+  color: var(--text-on-accent);
+  background: var(--interactive-accent);
+}
+
+.courrier-main-nav-btn.is-active:hover {
+  background: var(--interactive-accent-hover);
+}
+
 .courrier-panel {
   padding: 10px 14px 24px 14px;
 }
