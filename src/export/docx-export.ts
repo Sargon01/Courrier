@@ -219,50 +219,53 @@ export type ExportDocxResult =
  * Toute erreur à n'importe quelle étape est rattrapée, journalée
  * (`console.error`) et transformée en `Notice` claire — jamais de plantage
  * silencieux, jamais de message technique brut affiché à l'utilisatrice. */
+export async function prepareCourrierDocx(app: App, settings: CourrierSettings, file: TFile, identityHeader?: string) {
+  const data = await prepareExportData(app, settings, file);
+
+  const missing = validateBeforeExport(data.fm, data.template);
+  if (missing.length > 0) throw new Error(`Export impossible — champ(s) requis manquant(s) : ${missing.join(", ")}`);
+
+  const [signatureImage, headerImage] = await Promise.all([
+    loadDocxImage(app, data.signatureImagePath),
+    loadDocxImage(app, data.enTeteImage),
+  ]);
+
+  const buffer = buildDocxBuffer({
+    identityHeader,
+    locale: data.locale,
+    profile: data.profile,
+    placeDateLine: data.placeDateLine,
+    layout: data.layout,
+    style: data.template.style,
+    bodyRaw: data.bodyRaw,
+    expediteur: data.expediteur,
+    destinataire: data.destinataire,
+    lieu: data.lieu,
+    dateStr: data.dateStr,
+    objet: data.objet,
+    ref: data.ref,
+    pj: data.fm.dossier_editorial ? "" : data.pj,
+    suiviPar: data.suiviPar,
+    sousCouvert: data.sousCouvert,
+    modeEnvoi: data.modeEnvoi,
+    mentions: data.mentions,
+    signature: data.signature,
+    titreNote: data.titreNote,
+    de: data.de,
+    a: data.a,
+    signatureImage,
+    headerImage,
+    fontFamily: settings.fontFamily,
+    fontSize: settings.fontSize,
+    marginDxa: settings.marginDxa,
+  });
+
+  return { data, buffer };
+}
+
 export async function exportCourrierDocx(app: App, settings: CourrierSettings, file: TFile): Promise<ExportDocxResult> {
   try {
-    const data = await prepareExportData(app, settings, file);
-
-    const missing = validateBeforeExport(data.fm, data.template);
-    if (missing.length > 0) {
-      const message = `Export impossible — champ(s) requis manquant(s) : ${missing.join(", ")}`;
-      new Notice(message);
-      return { success: false, message };
-    }
-
-    const [signatureImage, headerImage] = await Promise.all([
-      loadDocxImage(app, data.signatureImagePath),
-      loadDocxImage(app, data.enTeteImage),
-    ]);
-
-    const buffer = buildDocxBuffer({
-      locale: data.locale,
-      profile: data.profile,
-      placeDateLine: data.placeDateLine,
-      layout: data.layout,
-      style: data.template.style,
-      bodyRaw: data.bodyRaw,
-      expediteur: data.expediteur,
-      destinataire: data.destinataire,
-      lieu: data.lieu,
-      dateStr: data.dateStr,
-      objet: data.objet,
-      ref: data.ref,
-      pj: data.pj,
-      suiviPar: data.suiviPar,
-      sousCouvert: data.sousCouvert,
-      modeEnvoi: data.modeEnvoi,
-      mentions: data.mentions,
-      signature: data.signature,
-      titreNote: data.titreNote,
-      de: data.de,
-      a: data.a,
-      signatureImage,
-      headerImage,
-      fontFamily: settings.fontFamily,
-      fontSize: settings.fontSize,
-      marginDxa: settings.marginDxa,
-    });
+    const { data, buffer } = await prepareCourrierDocx(app, settings, file);
 
     const packagePathRaw = asString(data.fm.dossier_a_envoyer);
     const packagePath = packagePathRaw ? normalizeSafeVaultPath(packagePathRaw) : "";

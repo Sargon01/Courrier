@@ -169,6 +169,12 @@ test("createNewCourrier : deux pièces jointes sources de même nom — copiées
   assert.equal(app.vault.getAbstractFileByPath("Demande - Pièces jointes/Note-1.md").content, "Version B.");
 });
 
+async function fakeDocx(app, destination, base) {
+  const path = `${destination}/${base}.docx`;
+  await app.vault.create(path, "DOCX");
+  return path;
+}
+
 function submissionInput(pieceJointes, extra = {}) {
   return baseInput({
     templateKey: "commercial",
@@ -190,7 +196,7 @@ test("createNewCourrier : un Markdown de soumission est exporté en DOCX, sans c
   const originalCopy = app.vault.copy;
   app.vault.copy = async (file, path) => { copies.push([file.path, path]); return originalCopy(file, path); };
   const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path], {
-    exportEditorialDocumentDocx: async (...args) => { calls.push(args); return "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer/Synopsis.docx"; },
+    exportEditorialDocumentDocx: async (...args) => { calls.push(args); return fakeDocx(app, args[1], args[2]); },
   }));
   const packagePath = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer";
   assert.deepEqual(calls, [[synopsis.path, packagePath, "Synopsis"]]);
@@ -203,7 +209,7 @@ test("createNewCourrier : plusieurs Markdown de soumission sont tous délégués
   const { app } = createFakeVault(files);
   const calls = [];
   const result = await createNewCourrier(app, createHost(), submissionInput(files.map((file) => file.path), {
-    exportEditorialDocumentDocx: async (source, destination, base) => { calls.push([source, destination, base]); return `${destination}/${base}.docx`; },
+    exportEditorialDocumentDocx: async (source, destination, base) => { calls.push([source, destination, base]); return fakeDocx(app, destination, base); },
   }));
   const fm = extractFrontmatter(result.file.content);
   assert.deepEqual(calls.map(([, , base]) => base), ["Synopsis", "Biographie", "Note d'intention"]);
@@ -229,7 +235,7 @@ test("createNewCourrier : Markdown et PDF de soumission produisent les deux chem
   const pdf = new TFile("Roman/Edition/Document.pdf", "PDF");
   const { app } = createFakeVault([synopsis, pdf]);
   const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path, pdf.path], {
-    exportEditorialDocumentDocx: async (_source, destination) => `${destination}/Synopsis.docx`,
+    exportEditorialDocumentDocx: async (_source, destination) => fakeDocx(app, destination, "Synopsis"),
   }));
   const packagePath = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer";
   assert.deepEqual(extractFrontmatter(result.file.content).pj, [`${packagePath}/Synopsis.docx`, `${packagePath}/Document.pdf`]);
@@ -244,13 +250,13 @@ test("createNewCourrier : sans callback éditorial, le Markdown de soumission co
   assert.ok(app.vault.getAbstractFileByPath(path));
 });
 
-test("createNewCourrier : export éditorial absent de résultat n'ajoute aucun chemin et ne copie pas le Markdown", async () => {
+test("createNewCourrier : export éditorial échoué bloque la création", async () => {
   const synopsis = new TFile("Roman/Edition/Synopsis.md", "Résumé.");
   const { app } = createFakeVault([synopsis]);
   const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path], { exportEditorialDocumentDocx: async () => undefined }));
-  assert.equal(result.success, true);
-  assert.equal(Object.hasOwn(extractFrontmatter(result.file.content), "pj"), false);
-  assert.equal(app.vault.getAbstractFileByPath("Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer/Synopsis.md"), null);
+  assert.equal(result.success, false);
+  assert.match(result.message, /Conversion en DOCX impossible/);
+  assert.equal(app.vault.getAbstractFileByPath("Roman/Edition/Soumissions/Mon livre - Éditions Test"), null);
 });
 
 test("createNewCourrier : manuscrit et document éditorial sont joints sans doublon", async () => {
@@ -258,8 +264,8 @@ test("createNewCourrier : manuscrit et document éditorial sont joints sans doub
   const { app } = createFakeVault([synopsis]);
   const calls = [];
   const result = await createNewCourrier(app, createHost(), submissionInput([synopsis.path], {
-    exportManuscritDocx: async (destination, base) => { calls.push(["manuscrit", destination, base]); return `${destination}/Manuscrit - Mon livre.docx`; },
-    exportEditorialDocumentDocx: async (source, destination, base) => { calls.push(["editorial", source, destination, base]); return `${destination}/${base}.docx`; },
+    exportManuscritDocx: async (destination, base) => { calls.push(["manuscrit", destination, base]); return fakeDocx(app, destination, base); },
+    exportEditorialDocumentDocx: async (source, destination, base) => { calls.push(["editorial", source, destination, base]); return fakeDocx(app, destination, base); },
   }));
   const packagePath = "Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer";
   assert.deepEqual(calls, [["editorial", synopsis.path, packagePath, "Synopsis"], ["manuscrit", packagePath, "Manuscrit - Mon livre"]]);
@@ -417,18 +423,21 @@ test("createNewCourrier : retour éditorial dangereux non persisté", async () =
   const result = await createNewCourrier(app, createHost(), submissionInput([source.path], {
     exportEditorialDocumentDocx: async () => "../Escape.docx",
   }));
-  assert.equal(result.success, true);
-  assert.equal(Object.hasOwn(extractFrontmatter(result.file.content), "pj"), false);
+  assert.equal(result.success, false);
+  assert.equal(app.vault.getAbstractFileByPath("Roman/Edition/Soumissions/Mon livre - Éditions Test"), null);
 });
 
 test("createNewCourrier : retour éditorial normalisable persisté normalisé", async () => {
   const source = new TFile("Documents/Synopsis.md", "Résumé");
   const { app } = createFakeVault([source]);
   const result = await createNewCourrier(app, createHost(), submissionInput([source.path], {
-    exportEditorialDocumentDocx: async () => "Dossier//Manuscrit.docx",
+    exportEditorialDocumentDocx: async (_source, destination) => {
+      await fakeDocx(app, destination, "Synopsis");
+      return `${destination}//Synopsis.docx`;
+    },
   }));
   assert.equal(result.success, true);
-  assert.deepEqual(extractFrontmatter(result.file.content).pj, ["Dossier/Manuscrit.docx"]);
+  assert.deepEqual(extractFrontmatter(result.file.content).pj, ["Roman/Edition/Soumissions/Mon livre - Éditions Test/Dossier à envoyer/Synopsis.docx"]);
 });
 
 test("createNewCourrier : retour manuscrit dangereux non persisté", async () => {
@@ -436,8 +445,8 @@ test("createNewCourrier : retour manuscrit dangereux non persisté", async () =>
   const result = await createNewCourrier(app, createHost(), submissionInput([], {
     exportManuscritDocx: async () => "../Escape.docx",
   }));
-  assert.equal(result.success, true);
-  assert.equal(Object.hasOwn(extractFrontmatter(result.file.content), "pj"), false);
+  assert.equal(result.success, false);
+  assert.equal(app.vault.getAbstractFileByPath("Roman/Edition/Soumissions/Mon livre - Éditions Test"), null);
 });
 
 test("createNewCourrier : modèle illisible — corps minimal, aucune erreur (échec de lecture capturé)", async () => {
@@ -484,4 +493,16 @@ test("courrier-files.ts / new-courrier-modal.ts : aucune API Electron, Node ou p
     assert.ok(!/child_process/.test(source), `${name} : aucune référence à child_process`);
     assert.ok(!/vault\.adapter\.\w+\(/.test(source), `${name} : aucun appel direct à vault.adapter.*()`);
   }
+});
+
+test("un dossier de soumission déjà présent ne réserve aucune référence avant confirmation", async () => {
+  const { app } = createFakeVault([]);
+  const host = createHost();
+  const data = submissionInput([], { templateKey: "commercial" });
+  assert.equal((await createNewCourrier(app, host, data)).success, true);
+  const chrono = { ...host.settings.chrono };
+  const duplicate = await createNewCourrier(app, host, data);
+  assert.equal(duplicate.success, false);
+  assert.ok(duplicate.existingPath);
+  assert.deepEqual(host.settings.chrono, chrono);
 });

@@ -1,3 +1,4 @@
+import { editorialSubmission, missingPacketFiles, submissionDestination } from "./editorial-packet.js";
 import { Notice, TFile, TFolder, type App } from "obsidian";
 import { resolveExportPath, resolveFolderPath } from "../export/export-path.js";
 import type { CourrierFrontmatter } from "../types.js";
@@ -103,13 +104,30 @@ async function copyFolderContents(app: App, source: TFolder, destination: string
  * "Soumissions"/ailleurs, jamais déplacées), pièces jointes copiées et
  * fichier exporté (la lettre). Une pièce jointe déjà introuvable dans le
  * coffre est simplement ignorée, jamais bloquante. */
+const archiving = new WeakSet<TFile>();
+
 export async function markSubmissionAsSent(
   app: App,
   file: TFile,
   fm: CourrierFrontmatter,
   dates: { dateEnvoi?: string; dateRelance?: string } = {}
 ): Promise<MarkAsSentResult> {
+  if (archiving.has(file)) return { success: false, message: "L’archivage de cette lettre est déjà en cours." };
+  archiving.add(file);
+  let stagedFolder: TFolder | undefined;
   try {
+    const data = editorialSubmission(fm);
+    if (fm.dossier_editorial && !data) return { success: false, message: "Configuration de dossier invalide." };
+    if (data && (fm.dossier_archive || fm.suivi?.statut === "Envoyé")) return { success: false, message: "Cette soumission est déjà archivée." };
+    const dossier = data ? submissionDestination(app, file, fm) : null;
+    if (data) {
+      const missing = missingPacketFiles(dossier, data.expected);
+      if (missing.length) return { success: false, message: `Fichiers à intégrer · ${missing.join(", ")}` };
+    }
+    if (!data && typeof fm.dossier_a_envoyer === "string") {
+      const missing = getPieceJointes(fm).filter(path => !(app.vault.getAbstractFileByPath(path) instanceof TFile));
+      if (missing.length) return { success: false, message: `Pièces jointes introuvables · ${missing.join(", ")}` };
+    }
     const versionsRoot = normalizeSafeVaultPath(resolveVersionsEnvoyeesFolder(file.path));
     if (!app.vault.getAbstractFileByPath(versionsRoot)) {
       await app.vault.createFolder(versionsRoot);
@@ -121,19 +139,26 @@ export async function markSubmissionAsSent(
       ? (file.parent?.name || file.basename)
       : file.basename;
     const submissionFolder = resolveFolderPath(app, versionsRoot, submissionName);
-    await app.vault.createFolder(submissionFolder);
+    stagedFolder = await app.vault.createFolder(submissionFolder);
 
-    const targetLetterPath = resolveExportPath(app, submissionFolder, isNestedSubmission ? "Lettre" : file.basename, "md");
-    await app.vault.copy(file, targetLetterPath);
+    const targetLetterPath = resolveExportPath(app, submissionFolder, fm.sans_lettre === true ? "Soumission" : isNestedSubmission ? "Lettre" : file.basename, "md");
+    const archivedLetter = await app.vault.copy(file, targetLetterPath);
 
     const packagePathRaw = typeof fm.dossier_a_envoyer === "string" ? fm.dossier_a_envoyer : "";
     const packagePath = packagePathRaw ? tryNormalizeSafeVaultPath(packagePathRaw) : null;
-    if (packagePath) {
-      const packageFolder = app.vault.getAbstractFileByPath(packagePath);
-      if (packageFolder instanceof TFolder) {
-        const sentPackage = normalizeSafeVaultPath(`${submissionFolder}/Dossier à envoyer`);
-        await app.vault.createFolder(sentPackage);
-        await copyFolderContents(app, packageFolder, sentPackage);
+    const packageFolder = data ? dossier : (packagePath ? app.vault.getAbstractFileByPath(packagePath) : null);
+    if (packageFolder instanceof TFolder) {
+      const sentPackage = normalizeSafeVaultPath(`${submissionFolder}/Dossier à envoyer`);
+      await app.vault.createFolder(sentPackage);
+      await copyFolderContents(app, packageFolder, sentPackage);
+      if (data) {
+        await app.fileManager.processFrontMatter(archivedLetter, (snapshot: CourrierFrontmatter) => {
+          snapshot.dossier_a_envoyer = sentPackage;
+          snapshot.suivi = {
+            ...snapshot.suivi, statut: "Envoyé", date_envoi: dates.dateEnvoi || new Date().toISOString().slice(0, 10),
+            ...(dates.dateRelance ? { date_relance: dates.dateRelance } : {}),
+          };
+        });
       }
     }
 
@@ -155,6 +180,7 @@ export async function markSubmissionAsSent(
     await app.fileManager.processFrontMatter(file, (fm2: CourrierFrontmatter) => {
       if (!fm2.suivi) fm2.suivi = {};
       fm2.suivi.statut = "Envoyé";
+      if (data) fm2.dossier_archive = submissionFolder;
       fm2.suivi.date_envoi = dates.dateEnvoi || new Date().toISOString().slice(0, 10);
       if (dates.dateRelance) fm2.suivi.date_relance = dates.dateRelance;
       fm2.updated = new Date().toISOString();
@@ -163,9 +189,15 @@ export async function markSubmissionAsSent(
     new Notice(`Soumission marquée comme envoyée — copiée dans ${submissionFolder}.`);
     return { success: true, folder: submissionFolder };
   } catch (err) {
+    if (stagedFolder) {
+      try { await app.fileManager.trashFile(stagedFolder); }
+      catch (cleanupError) { console.error(cleanupError); }
+    }
     console.error(err);
     const message = `Erreur lors du marquage comme envoyé : ${err instanceof Error ? err.message : String(err)}`;
     new Notice(message);
     return { success: false, message };
+  } finally {
+    archiving.delete(file);
   }
 }

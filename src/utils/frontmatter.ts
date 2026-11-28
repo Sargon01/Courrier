@@ -66,6 +66,8 @@ export async function updateField(app: App, file: TFile, key: string, value: str
   });
 }
 
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/u;
+
 /** Repli de lecture quand le cache de métadonnées d'Obsidian n'est pas
  * disponible — port fidèle de `extractFrontmatter`
  * (reference/main.js lignes 1416-1419, méthode de `CourrierPlugin` ne
@@ -77,7 +79,7 @@ export async function updateField(app: App, file: TFile, key: string, value: str
  * `processFrontMatter`, qui gère lui-même le YAML invalide via l'API
  * Obsidian). */
 export function extractFrontmatter(content: string): CourrierFrontmatter {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const match = content.match(FRONTMATTER);
   if (!match) return {};
   try {
     const parsed: unknown = parseYaml(match[1]);
@@ -95,5 +97,11 @@ export function extractFrontmatter(content: string): CourrierFrontmatter {
  * de LECTURE, pas le chemin d'écriture (`setSuiviField`/`updateField`, qui
  * eux ne touchent jamais un seul octet du corps). */
 export function extractBody(content: string): string {
-  return content.replace(/^---\r?\n[\s\S]*?\r?\n---/, "").trim();
+  return extractRawBody(content).trim();
+}
+
+
+/** Corps intact, avec les retours et espaces qui suivent le délimiteur YAML. */
+export function extractRawBody(content: string): string {
+  return content.replace(FRONTMATTER, "");
 }

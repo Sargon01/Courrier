@@ -266,6 +266,16 @@ test("Ruban et commande panneau : les deux entrées restent disponibles", async 
   assert.equal(revealed[1].state.type, VIEW_TYPE_COURRIER_PANEL);
 });
 
+test("API publique : expose la lecture des soumissions de façon additive", async () => {
+  const plugin = createPlugin(null);
+  await plugin.onload();
+  assert.equal(typeof plugin.api.createSubmissionDraft, "function");
+  assert.equal(typeof plugin.api.exportSubmissionDocx, "function");
+  assert.equal(typeof plugin.api.markSubmissionAsSent, "function");
+  assert.equal(typeof plugin.api.listProjectSubmissions, "function");
+  assert.deepEqual(await plugin.api.listProjectSubmissions("Projet/Edition"), []);
+});
+
 // --- "Nouveau courrier" (Lot 8) : commande dédiée ---
 
 test("commande 'new-letter' : enregistrée, sans répéter le nom du plugin dans le libellé", async () => {

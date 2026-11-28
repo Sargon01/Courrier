@@ -1,3 +1,4 @@
+import { getPacketLetter } from "./services/editorial-packet.js";
 import { Notice, Plugin } from "obsidian";
 import { DEFAULT_SETTINGS, type CourrierSettings } from "./types.js";
 import { exportCourrierDocx } from "./export/docx-export.js";
@@ -8,7 +9,7 @@ import { activateCourrierKanban, CourrierKanbanView, VIEW_TYPE_COURRIER_KANBAN }
 import { activateCourrierContacts, CourrierContactsView, VIEW_TYPE_COURRIER_CONTACTS } from "./views/courrier-contacts-view.js";
 import { CourrierSettingTab } from "./settings-tab.js";
 import { NewCourrierModal } from "./modals/new-courrier-modal.js";
-import { createSubmissionDraft, exportSubmissionDocx, markApiSubmissionAsSent, type CourrierPublicApi, type CreateSubmissionDraftResult, type SubmissionDraftData } from "./api.js";
+import { createSubmissionDraft, exportSubmissionDocx, duplicateSubmission, prepareSubmissionFromLetter, listProjectSubmissions, openSubmissionPacket, markApiSubmissionAsSent, type CourrierPublicApi, type CreateSubmissionDraftResult, type SubmissionDraftData } from "./api.js";
 
 /** Squelette minimal (Lots 0-4) complété commande par commande (export
  * DOCX au Lot 5, impression/PDF au Lot 6) puis d'une vue au Lot 7 — ajouts
@@ -25,7 +26,12 @@ export default class CourrierPlugin extends Plugin {
    * côté Feuillets (`app.plugins.plugins["feuillets"].api`). Aucun couplage
    * inverse : Courrier n'importe et ne référence jamais Feuillets. */
   api: CourrierPublicApi = {
+    getPacketLetter: filePath => getPacketLetter(this.app, this.settings, filePath),
+    prepareSubmissionFromLetter: data => prepareSubmissionFromLetter(this, data),
     createSubmissionDraft: (data: SubmissionDraftData): CreateSubmissionDraftResult => createSubmissionDraft(this, data),
+    openSubmissionPacket: (filePath) => openSubmissionPacket(this, filePath),
+    duplicateSubmission: (filePath) => duplicateSubmission(this, filePath),
+    listProjectSubmissions: (editionFolderPath: string) => listProjectSubmissions(this, editionFolderPath),
     exportSubmissionDocx: (filePath: string) => exportSubmissionDocx(this, filePath),
     markSubmissionAsSent: (filePath: string, dates) => markApiSubmissionAsSent(this, filePath, dates),
   };

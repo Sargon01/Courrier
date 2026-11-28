@@ -53,6 +53,7 @@ export function buildCourrierIndex(app: App, settings: CourrierSettings): Courri
   const contactsFolder = settings.contactsFolder;
 
   for (const file of files) {
+    if (file.path.split("/").slice(0, -1).includes("Versions envoyées")) continue;
     if (modelesFolder && file.path.startsWith(modelesFolder)) continue;
     if (contactsFolder && file.path.startsWith(contactsFolder)) continue;
 

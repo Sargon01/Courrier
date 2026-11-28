@@ -78,7 +78,7 @@ export async function preparePrintView(app: App, settings: CourrierSettings, fil
       dateStr: data.dateStr,
       objet: data.objet,
       ref: data.ref,
-      pj: data.pj,
+      pj: data.fm.dossier_editorial ? "" : data.pj,
       suiviPar: data.suiviPar,
       sousCouvert: data.sousCouvert,
       modeEnvoi: data.modeEnvoi,

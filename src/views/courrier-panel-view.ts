@@ -11,6 +11,7 @@ import { insertFormuleAppel, insertFormulePolitesse } from "../services/courrier
 import { getLetterProfile } from "../services/letter-profiles.js";
 import { clearRelance, setRelance, updateStatut } from "../services/courrier-suivi.js";
 import { addPieceJointe, getPieceJointes, markSubmissionAsSent, removePieceJointe } from "../services/courrier-submission.js";
+import { editorialSubmission, missingPacketFiles, openEditorialSubmission, submissionDestination } from "../services/editorial-packet.js";
 import type { CourrierFrontmatter, CourrierSettings } from "../types.js";
 
 function asString(value: unknown): string {
@@ -240,13 +241,14 @@ export class CourrierPanelView extends ItemView {
    * mais jamais utilisées avant ce lot). */
   private renderSummary(container: HTMLElement, file: TFile, summary: ReturnType<typeof buildCourrierSummary>, fm: CourrierFrontmatter): void {
     const profile = getLetterProfile(fm.locale);
+    const withoutLetter = fm.sans_lettre === true;
     const canSaveOnBlur = () => !this.replacingContent;
 
     const toolbar = container.createDiv({ cls: "courrier-panel-toolbar" });
-    this.actionButton(toolbar, "courrier-panel-btn", "Ouvrir le courrier", () => this.openCurrentFile());
+    this.actionButton(toolbar, "courrier-panel-btn", withoutLetter ? "Ouvrir la soumission" : "Ouvrir le courrier", () => this.openCurrentFile());
     this.actionButton(toolbar, "courrier-panel-btn", "Actualiser", () => this.render());
 
-    this.renderSection(container, "Document", (body) => {
+    if (!withoutLetter) this.renderSection(container, "Document", (body) => {
       this.summaryRow(body, "Type", summary.templateLabel);
       this.summaryRow(body, "Pays / langue", profile.label);
       this.summaryRow(body, "Objet", summary.objet || "—");
@@ -256,7 +258,7 @@ export class CourrierPanelView extends ItemView {
       this.renderFormulesRow(body, file, profile);
     });
 
-    this.renderSection(container, "Expéditeur", (body) => {
+    if (!withoutLetter) this.renderSection(container, "Expéditeur", (body) => {
       this.expediteurField = new ContactSearchField(this.app, file, this.plugin.settings, "expediteur", fm, fm.locale, canSaveOnBlur);
       this.expediteurField.render(body, asString(fm.expediteur));
       this.renderTextField(body, file, "Lieu d'envoi", "lieu", asString(fm.lieu) || this.plugin.settings.expediteurLieuSignature);
@@ -269,29 +271,41 @@ export class CourrierPanelView extends ItemView {
     });
 
     this.renderSection(container, "Pièces jointes", (body) => {
-      this.renderPieceJointes(body, file, fm, summary.statut);
+      const packet = editorialSubmission(fm);
+      if (packet) {
+        const missing = new Set(missingPacketFiles(submissionDestination(this.app, file, fm), packet.expected));
+        for (const name of packet.expected) body.createDiv({ cls: "courrier-panel-empty",
+          text: missing.has(name) && !fm.dossier_archive ? `À intégrer · ${name}` : name });
+      } else this.renderPieceJointes(body, file, fm, summary.statut);
     });
 
     this.renderSection(container, "Suivi", (body) => {
-      this.renderStatutRow(body, summary.statut);
+      this.renderStatutRow(body, summary.statut, Boolean(editorialSubmission(fm)));
       this.renderRelanceSection(body, summary.relance);
     });
 
     // Champs manquants affichés mais jamais bloquants pour l'ouverture du
     // panneau (contrainte explicite du Lot 7) — seul l'export réel est
     // bloqué, par `validateBeforeExport` en amont dans les orchestrateurs.
-    if (summary.missingFields.length > 0) {
+    if (!withoutLetter && summary.missingFields.length > 0) {
       container.createDiv({ cls: "courrier-panel-missing" }).setText(`Champs requis manquants : ${summary.missingFields.join(", ")}`);
     }
 
     this.renderSection(container, "Actions", (body) => {
-      this.actionButton(body, "courrier-panel-btn", "Modifier les informations", () => this.openEditInfoModal());
-      this.actionButton(body, "courrier-panel-btn mod-cta", "Exporter en DOCX", () => this.exportDocx());
-      this.actionButton(body, "courrier-panel-btn", "Imprimer / enregistrer en PDF", () => this.printPdf());
+      if (!withoutLetter) this.actionButton(body, "courrier-panel-btn", "Modifier les informations", () => this.openEditInfoModal());
+      if (editorialSubmission(fm)) {
+        this.actionButton(body, "courrier-panel-btn mod-cta", "Aperçu et export", async () => {
+          try { await openEditorialSubmission(this.app, this.plugin.settings, file, fm); }
+          catch (error) { new Notice(error instanceof Error ? error.message : String(error)); }
+        });
+      } else {
+        this.actionButton(body, "courrier-panel-btn mod-cta", "Exporter en DOCX", () => this.exportDocx());
+        this.actionButton(body, "courrier-panel-btn", "Imprimer / enregistrer en PDF", () => this.printPdf());
+      }
       // « Envoyé » n'est plus proposé une fois déjà atteint (Lot 14C) —
       // la liste de pièces jointes est alors figée (voir
       // `renderPieceJointes`), inutile de proposer de la re-figer.
-      if (summary.statut !== "Envoyé") {
+      if (summary.statut !== "Envoyé" && !fm.dossier_archive) {
         this.actionButton(body, "courrier-panel-btn", "Marquer comme envoyé", () => {
           new MarkSubmissionSentModal(this.app, summary.relance, (dateEnvoi, dateRelance) => this.applyMarkAsSent(file, fm, { dateEnvoi, dateRelance })).open();
         });
@@ -362,6 +376,7 @@ export class CourrierPanelView extends ItemView {
   async applyMarkAsSent(file: TFile, fm: CourrierFrontmatter, dates: { dateEnvoi?: string; dateRelance?: string } = {}): Promise<void> {
     const result = await markSubmissionAsSent(this.app, file, fm, dates);
     if (result.success) await this.render();
+    else new Notice(result.message);
   }
 
   private renderSection(container: HTMLElement, title: string, buildBody: (body: HTMLElement) => void): void {
@@ -481,12 +496,15 @@ export class CourrierPanelView extends ItemView {
    * partie de `STATUTS` (ancienne valeur conservée dans un courrier
    * existant, ex. "Traité") : on ne force jamais de changement de valeur
    * juste pour afficher le sélecteur. */
-  private renderStatutRow(container: HTMLElement, currentStatut: string): void {
+  private renderStatutRow(container: HTMLElement, currentStatut: string, packet = false): void {
     const row = container.createDiv({ cls: "courrier-panel-row" });
     row.createSpan({ cls: "courrier-panel-label", text: "Statut" });
     const select = row.createEl("select", { cls: "courrier-panel-statut-select" });
     const options = STATUTS.includes(currentStatut) ? STATUTS : [currentStatut, ...STATUTS];
-    for (const statut of options) select.createEl("option", { value: statut, text: statut });
+    for (const statut of options) {
+      if (packet && statut === "Envoyé" && currentStatut !== statut) continue;
+      select.createEl("option", { value: statut, text: statut });
+    }
     select.value = currentStatut;
     select.addEventListener("change", () => {
       this.changeStatut(select.value).catch((err: unknown) => console.error(err));

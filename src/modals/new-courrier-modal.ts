@@ -1,3 +1,4 @@
+import type { EditorialSubmission } from "../services/editorial-packet.js";
 import { Modal, Notice, Setting, TFile, type App } from "obsidian";
 import { FIELD_META, TEMPLATES } from "../constants.js";
 import { getTextTemplates } from "../services/templates-folder.js";
@@ -21,6 +22,12 @@ export interface NewCourrierPrefill {
   title?: string;
   objet?: string;
   initialBody?: string;
+  editorialSubmission?: EditorialSubmission;
+  onCreated?: (path: string) => void;
+  sender?: string;
+  recipient?: string;
+  recipientName?: string;
+  sourceLetter?: TFile;
   submissionBodyForLocale?: (locale: LetterLocale) => string;
   submissionSubjectForLocale?: (locale: LetterLocale) => string;
   /** Dossier de destination par défaut (Lot 14C, ex. `Édition/Soumissions`
@@ -50,7 +57,8 @@ class ExistingSubmissionModal extends Modal {
   constructor(
     app: App,
     private existingPath: string,
-    private onCreateNew: () => void
+    private onCreateNew: () => void,
+    private onOpenExisting?: (path: string) => void
   ) { super(app); }
 
   onOpen(): void {
@@ -60,9 +68,10 @@ class ExistingSubmissionModal extends Modal {
       .addButton((button) => button.setButtonText("Annuler").onClick(() => this.close()))
       .addButton((button) => button.setButtonText("Ouvrir l’existante").setCta().onClick(() => {
         const file = this.app.vault.getAbstractFileByPath(this.existingPath);
-        if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file);
-        else new Notice("La lettre existante est introuvable.");
         this.close();
+        if (!(file instanceof TFile)) new Notice("La soumission existante est introuvable.");
+        else if (this.onOpenExisting) this.onOpenExisting(file.path);
+        else void this.app.workspace.getLeaf(false).openFile(file);
       }))
       .addButton((button) => button.setButtonText("Créer une nouvelle").onClick(() => {
         this.close();
@@ -96,6 +105,8 @@ export class NewCourrierModal extends Modal {
   private initialBody: string | undefined;
   private submissionBodyForLocale: NewCourrierPrefill["submissionBodyForLocale"];
   private submissionSubjectForLocale: NewCourrierPrefill["submissionSubjectForLocale"];
+  private editorialSubmission?: EditorialSubmission;
+  private submitting = false;
   private pieceJointes: string[] | undefined;
   private submissionProjectName: string | undefined;
   private modelOrigin: string | undefined;
@@ -120,15 +131,18 @@ export class NewCourrierModal extends Modal {
   private selectedDestinataireContact: Contact | null = null;
   private generatedDestinataire = "";
 
-  constructor(app: App, host: ChronoHost, prefill: NewCourrierPrefill = {}) {
+  constructor(app: App, host: ChronoHost, private prefill: NewCourrierPrefill = {}) {
     super(app);
     this.host = host;
     this.templateKey = prefill.templateKey ?? "administratif";
     this.localeIsExplicit = isLetterLocale(prefill.locale);
     this.locale = resolveLetterLocale(prefill.locale);
     this.title = prefill.title ?? "";
+    this.destinataire = prefill.recipient ?? "";
+    this.submissionRecipientName = prefill.recipientName ?? "";
     this.objet = prefill.objet ?? "";
     this.initialBody = prefill.initialBody;
+    this.editorialSubmission = prefill.editorialSubmission;
     this.submissionBodyForLocale = prefill.submissionBodyForLocale;
     this.submissionSubjectForLocale = prefill.submissionSubjectForLocale;
     this.pieceJointes = prefill.pieceJointes;
@@ -139,7 +153,7 @@ export class NewCourrierModal extends Modal {
     // Préempli depuis l'identité d'expéditeur par défaut des réglages
     // (Lot 13, voir AUDIT-FIDELITE.md §Corrections) — librement modifiable
     // ensuite, jamais imposé.
-    this.expediteur = buildExpediteurBlock(host.settings);
+    this.expediteur = prefill.sender || buildExpediteurBlock(host.settings);
     // Même format que la date auto-générée à la création (voir
     // `createNewCourrier`) — préremplie mais librement modifiable, FIELD_META
     // la déclare en simple champ texte, pas un sélecteur de date natif.
@@ -154,7 +168,19 @@ export class NewCourrierModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.addClass("courrier-modal");
-    contentEl.createEl("h3", { text: "Nouveau courrier", cls: "courrier-modal-title" });
+    const withoutLetter = this.editorialSubmission?.withoutLetter === true;
+    const source = this.prefill.sourceLetter;
+    contentEl.createEl("h3", {
+      text: withoutLetter ? "Soumission sans lettre" : source ? "Préparer une soumission" : "Nouveau courrier",
+      cls: "courrier-modal-title",
+    });
+    const contacts = getContactsFromFolder(this.app, this.host.settings);
+    if (withoutLetter || source) {
+      if (source) contentEl.createDiv({ cls: "courrier-modal-model-origin", text: `Copie de la lettre « ${source.basename} »` });
+      this.renderRecipientFields(contentEl, contacts);
+      this.renderSubmitActions(contentEl);
+      return;
+    }
 
     if (this.modelOrigin) {
       this.modelOriginEl = contentEl.createDiv({ cls: "courrier-modal-model-origin", text: this.modelOrigin });
@@ -211,7 +237,6 @@ export class NewCourrierModal extends Modal {
     // le contact ici : la modale crée un courrier qui n'existe pas encore,
     // le lien "contact source" (utilisé pour la mise à jour explicite,
     // voir le panneau) n'a de sens qu'une fois le fichier créé.
-    const contacts = getContactsFromFolder(this.app, this.host.settings);
     if (contacts.length > 0) {
       new Setting(contentEl).setName("Contact expéditeur (facultatif)").addDropdown((dd) => {
         dd.addOption("", "— aucun —");
@@ -230,8 +255,76 @@ export class NewCourrierModal extends Modal {
       });
     }
 
+    this.renderRecipientFields(contentEl, contacts);
+
+    new Setting(contentEl).setName("Objet").addText((text) => {
+      this.objetControl = text;
+      text.setValue(this.objet);
+      text.onChange((value) => {
+        this.objet = value;
+        if (!this.updatingObjetControl) this.objetWasManuallyEdited = true;
+        this.updateWarning();
+      });
+    });
+
+    new Setting(contentEl).setName("Date").addText((text) => {
+      this.dateControl = text;
+      text.setValue(this.date);
+      text.onChange((value) => {
+        const previous = this.date;
+        this.date = value;
+        if (value !== previous) this.dateWasManuallyEdited = true;
+      });
+    });
+
+    new Setting(contentEl).setName("Référence (facultatif)").addText((text) => {
+      text.setPlaceholder("Générée automatiquement si laissée vide");
+      text.onChange((value) => {
+        this.ref = value;
+      });
+    });
+
+    new Setting(contentEl).setName("Dossier de destination").addText((text) => {
+      text.inputEl.readOnly = !!this.editorialSubmission;
+      text.setValue(this.folderPath);
+      text.onChange((value) => {
+        this.folderPath = value;
+      });
+    });
+
+    // Modèle facultatif : n'apparaît que s'il existe au moins un modèle de
+    // texte dans le dossier configuré (Lot 3, `getTextTemplates`) — pas de
+    // sélecteur vide et déroutant sinon.
+    const templates = getTextTemplates(this.app, this.host.settings);
+    if (templates.length > 0) {
+      new Setting(contentEl).setName("Modèle de texte (facultatif)").addDropdown((dd) => {
+        dd.addOption("", "— aucun —");
+        for (const entry of templates) dd.addOption(entry.path, entry.displayName);
+        dd.onChange((value) => {
+          this.templatePath = value;
+          const selected = templates.find((entry) => entry.path === value);
+          this.modelOrigin = selected ? `Modèle Courrier : ${selected.displayName}` : "Aucun modèle — lettre vide";
+          if (!selected) this.initialBody = undefined;
+          this.modelOriginEl?.setText(this.modelOrigin);
+        });
+      });
+    }
+
+    // Avertissement non bloquant (Lot 13, voir AUDIT-FIDELITE.md
+    // §Corrections : "ne pas créer un courrier incomplet sans avertissement
+    // clair") — recalculé à chaque changement de type ou d'objet, jamais
+    // fait planter la création : `validateBeforeExport` (Lot 3) reste le
+    // seul point qui bloque réellement, à l'export.
+    this.warningEl = contentEl.createDiv({ cls: "courrier-modal-warning" });
+    this.updateWarning();
+
+    this.renderSubmitActions(contentEl);
+  }
+
+  private renderRecipientFields(contentEl: HTMLElement, contacts: Contact[]): void {
     new Setting(contentEl).setName("Destinataire").addTextArea((text) => {
       this.destinataireControl = text;
+      text.setValue(this.destinataire);
       text.onChange((value) => {
         this.destinataire = value;
         if (this.selectedDestinataireContact && value === this.generatedDestinataire) return;
@@ -264,73 +357,15 @@ export class NewCourrierModal extends Modal {
         });
       });
     }
+  }
 
-    new Setting(contentEl).setName("Objet").addText((text) => {
-      this.objetControl = text;
-      text.setValue(this.objet);
-      text.onChange((value) => {
-        this.objet = value;
-        if (!this.updatingObjetControl) this.objetWasManuallyEdited = true;
-        this.updateWarning();
-      });
-    });
-
-    new Setting(contentEl).setName("Date").addText((text) => {
-      this.dateControl = text;
-      text.setValue(this.date);
-      text.onChange((value) => {
-        const previous = this.date;
-        this.date = value;
-        if (value !== previous) this.dateWasManuallyEdited = true;
-      });
-    });
-
-    new Setting(contentEl).setName("Référence (facultatif)").addText((text) => {
-      text.setPlaceholder("Générée automatiquement si laissée vide");
-      text.onChange((value) => {
-        this.ref = value;
-      });
-    });
-
-    new Setting(contentEl).setName("Dossier de destination").addText((text) => {
-      text.setValue(this.folderPath);
-      text.onChange((value) => {
-        this.folderPath = value;
-      });
-    });
-
-    // Modèle facultatif : n'apparaît que s'il existe au moins un modèle de
-    // texte dans le dossier configuré (Lot 3, `getTextTemplates`) — pas de
-    // sélecteur vide et déroutant sinon.
-    const templates = getTextTemplates(this.app, this.host.settings);
-    if (templates.length > 0) {
-      new Setting(contentEl).setName("Modèle de texte (facultatif)").addDropdown((dd) => {
-        dd.addOption("", "— aucun —");
-        for (const entry of templates) dd.addOption(entry.path, entry.displayName);
-        dd.onChange((value) => {
-          this.templatePath = value;
-          const selected = templates.find((entry) => entry.path === value);
-          this.modelOrigin = selected ? `Modèle Courrier : ${selected.displayName}` : "Aucun modèle — lettre vide";
-          if (!selected) this.initialBody = undefined;
-          this.modelOriginEl?.setText(this.modelOrigin);
-        });
-      });
-    }
-
+  private renderSubmitActions(contentEl: HTMLElement): void {
     if (this.submissionProjectName) {
       new Setting(contentEl).setName("Date de relance (facultative)").addText((text) => {
         text.inputEl.type = "date";
         text.onChange((value) => { this.dateRelance = value; });
       });
     }
-
-    // Avertissement non bloquant (Lot 13, voir AUDIT-FIDELITE.md
-    // §Corrections : "ne pas créer un courrier incomplet sans avertissement
-    // clair") — recalculé à chaque changement de type ou d'objet, jamais
-    // fait planter la création : `validateBeforeExport` (Lot 3) reste le
-    // seul point qui bloque réellement, à l'export.
-    this.warningEl = contentEl.createDiv({ cls: "courrier-modal-warning" });
-    this.updateWarning();
 
     this.errorEl = contentEl.createDiv({ cls: "courrier-modal-error" });
 
@@ -411,13 +446,16 @@ export class NewCourrierModal extends Modal {
   }
 
   private async submit(forceNewSubmission = false): Promise<void> {
+    if (this.submitting) return;
+    this.submitting = true;
     this.errorEl?.setText("");
 
     const result = await createNewCourrier(this.app, this.host, {
+      sourceLetter: this.prefill.sourceLetter,
       templateKey: this.templateKey,
       locale: this.locale,
       title: this.title,
-      expediteur: this.expediteur,
+      expediteur: this.editorialSubmission?.withoutLetter ? "" : this.expediteur,
       destinataire: this.destinataire,
       objet: this.objet,
       date: this.date,
@@ -425,6 +463,7 @@ export class NewCourrierModal extends Modal {
       folderPath: this.folderPath,
       templatePath: this.templatePath,
       initialBody: this.initialBody,
+      editorialSubmission: this.editorialSubmission,
       pieceJointes: this.pieceJointes,
       submissionProjectName: this.submissionProjectName,
       submissionRecipientName: this.submissionRecipientName,
@@ -433,11 +472,18 @@ export class NewCourrierModal extends Modal {
       dateRelance: this.dateRelance,
       exportManuscritDocx: this.exportManuscritDocx,
       exportEditorialDocumentDocx: this.exportEditorialDocumentDocx,
-    });
+    }).finally(() => { this.submitting = false; });
 
     if (!result.success) {
       if (result.existingPath) {
-        new ExistingSubmissionModal(this.app, result.existingPath, () => { void this.submit(true); }).open();
+        new ExistingSubmissionModal(this.app, result.existingPath, () => { void this.submit(true); }, path => {
+          this.close();
+          if (this.prefill.onCreated) this.prefill.onCreated(path);
+          else {
+            const existing = this.app.vault.getAbstractFileByPath(path);
+            if (existing instanceof TFile) void this.app.workspace.getLeaf(false).openFile(existing);
+          }
+        }).open();
         return;
       }
       new Notice(result.message);
@@ -451,9 +497,10 @@ export class NewCourrierModal extends Modal {
     // Ouvrir le fichier créé déclenche l'événement standard "file-open" —
     // le panneau Courrier (Lot 7) y est déjà abonné (`registerEvent`) et se
     // rafraîchit tout seul : aucun couplage direct modale → vue nécessaire.
-    await this.app.workspace.getLeaf(false).openFile(result.file);
-    new Notice(`Nouveau courrier créé${result.ref ? ` — Réf. ${result.ref}` : ""}`);
+    if (!this.editorialSubmission?.withoutLetter || !this.prefill.onCreated) await this.app.workspace.getLeaf(false).openFile(result.file);
+    new Notice(this.editorialSubmission?.withoutLetter ? "Soumission créée." : `Nouveau courrier créé${result.ref ? ` — Réf. ${result.ref}` : ""}`);
     this.close();
+    this.prefill.onCreated?.(result.file.path);
   }
 
   onClose(): void {

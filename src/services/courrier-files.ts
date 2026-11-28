@@ -1,10 +1,12 @@
-import { stringifyYaml, TFile, type App } from "obsidian";
-import { TEMPLATES } from "../constants.js";
-import { extractBody } from "../utils/frontmatter.js";
+import { editorialLetterBody, submissionRecord } from "./editorial-packet.js";
+import { stringifyYaml, TFile, TFolder, type App } from "obsidian";
+import { isKnownTemplateKey, TEMPLATES } from "../constants.js";
+import { extractBody, extractFrontmatter, extractRawBody, getSuiviField } from "../utils/frontmatter.js";
 import { nextChronoRef, type ChronoHost } from "./chrono.js";
 import { resolveExportPath, resolveFolderPath, sanitizeFileBaseName } from "../export/export-path.js";
 import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
 import { resolveLetterLocale } from "./letter-locale.js";
+import { formatLetterDate } from "./letter-profiles.js";
 import type { CourrierFrontmatter, NewCourrierInput, TemplateKey } from "../types.js";
 
 export type CreateCourrierResult =
@@ -62,13 +64,23 @@ async function copyPieceJointes(
   const copiedPaths: string[] = [];
   for (const sourcePath of sourcePaths) {
     const normalizedSource = tryNormalizeSafeVaultPath(sourcePath);
-    if (normalizedSource === null) continue;
+    if (normalizedSource === null) {
+      if (baseName) continue;
+      throw new Error("Chemin de pièce jointe invalide.");
+    }
     const sourceFile = app.vault.getAbstractFileByPath(normalizedSource);
-    if (!(sourceFile instanceof TFile)) continue;
+    if (!(sourceFile instanceof TFile)) {
+      if (baseName) continue;
+      throw new Error(`Pièce jointe introuvable · ${sourcePath}`);
+    }
     if (exportEditorialDocumentDocx && sourceFile.extension === "md") {
       const exportedPath = await exportEditorialDocumentDocx(sourceFile.path, destination, sourceFile.basename);
       const normalizedExportedPath = exportedPath ? tryNormalizeSafeVaultPath(exportedPath) : null;
-      if (normalizedExportedPath) copiedPaths.push(normalizedExportedPath);
+      if (!normalizedExportedPath?.startsWith(destination + "/")
+        || !(app.vault.getAbstractFileByPath(normalizedExportedPath) instanceof TFile)) {
+        throw new Error(`Conversion en DOCX impossible · ${sourceFile.name}`);
+      }
+      copiedPaths.push(normalizedExportedPath);
       continue;
     }
     const targetPath = resolveExportPath(app, destination, sourceFile.basename, sourceFile.extension);
@@ -82,6 +94,21 @@ async function copyPieceJointes(
  * reste fourni par l'utilisatrice : aucun éditeur n'est jamais deviné. */
 function submissionFolderName(projectName: string, recipientName: string): string {
   return sanitizeFileBaseName(`${projectName} - ${recipientName}`, "Soumission");
+}
+
+async function createSubmissionFolder(app: App, root: string, project: string, recipient: string, forceNew = false):
+  Promise<{ success: true; folder: TFolder } | { success: false; message: string; existingPath?: string }> {
+  await ensureFolder(app, root);
+  const name = submissionFolderName(project, recipient);
+  const path = normalizeSafeVaultPath(`${root}/${name}`);
+  const existing = app.vault.getAbstractFileByPath(path);
+  if (existing && !forceNew) {
+    const record = existing instanceof TFolder ? submissionRecord(existing) : undefined;
+    return { success: false, message: "Une soumission existe déjà pour ce projet et ce destinataire.",
+      ...(record ? { existingPath: record.path } : {}) };
+  }
+  const folder = await app.vault.createFolder(existing ? resolveFolderPath(app, root, name) : path);
+  return { success: true, folder };
 }
 
 /** Lit le corps d'un modèle de texte pour servir de contenu initial —
@@ -104,6 +131,27 @@ async function resolveTemplateBody(app: App, templatePath: string): Promise<stri
   }
 }
 
+const SUBMISSION_COPY_RESET = [
+  "reference", "statut", "date_envoi", "date_relance", "historique", "expediteur_linked_path", "destinataire_linked_path",
+  "destinataire", "destinataire_nom", "pj", "pieces_jointes", "dossier_a_envoyer", "dossier_archive", "dossier_editorial", "dossier_attendu",
+] as const;
+
+async function readSubmissionCopy(app: App, source: TFile, folder: string) {
+  const edition = folder.slice(0, -"/Soumissions".length);
+  if (!folder.endsWith("/Soumissions") || !source.path.startsWith(edition + "/") || app.vault.getAbstractFileByPath(source.path) !== source) {
+    throw new Error("La lettre source n’est plus disponible dans le dossier éditorial du projet.");
+  }
+  const content = await app.vault.read(source);
+  const frontmatter = extractFrontmatter(content);
+  const template = frontmatter.modele;
+  if (!isKnownTemplateKey(template) || frontmatter.sans_lettre === true) throw new Error("La note source n’est plus une lettre Courrier.");
+  const mode = getSuiviField(frontmatter, "mode_envoi");
+  const previousRef = frontmatter.ref || frontmatter.reference;
+  for (const key of SUBMISSION_COPY_RESET) delete frontmatter[key];
+  if (typeof mode === "string") frontmatter.mode_envoi = mode;
+  return { frontmatter, template, previousRef, rawBody: extractRawBody(content) };
+}
+
 /** Crée un nouveau courrier — reconstruit à partir de `createNewCourrier`
  * (reference/main.js lignes 1135-1159), enrichi des champs collectés par
  * la modale du Lot 8 (destinataire, objet, date, référence, dossier,
@@ -120,16 +168,15 @@ async function resolveTemplateBody(app: App, templatePath: string): Promise<stri
  * `nextChronoRef` (Lot 3) si le gabarit la prévoit et qu'aucune référence
  * manuelle n'a été saisie. */
 export async function createNewCourrier(app: App, host: ChronoHost, input: NewCourrierInput): Promise<CreateCourrierResult> {
+  let createdSubmission: TFolder | undefined;
   try {
     const initialFolderPath = normalizeSafeVaultPath(input.folderPath);
-    const locale = resolveLetterLocale(input.locale);
-    const templateKey: TemplateKey = input.templateKey in TEMPLATES ? input.templateKey : "administratif";
+    const copy = input.sourceLetter && input.submissionProjectName && input.editorialSubmission && !input.editorialSubmission.withoutLetter
+      ? await readSubmissionCopy(app, input.sourceLetter, initialFolderPath) : undefined;
+    if (input.sourceLetter && !copy) throw new Error("La copie de la lettre nécessite une soumission éditoriale.");
+    const locale = resolveLetterLocale(copy ? copy.frontmatter.locale : input.locale);
+    const templateKey: TemplateKey = copy?.template ?? (input.templateKey in TEMPLATES ? input.templateKey : "administratif");
     const template = TEMPLATES[templateKey];
-
-    let ref = input.ref.trim();
-    if (!ref && template.fields.includes("ref")) {
-      ref = await nextChronoRef(host);
-    }
 
     const today = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
     const nowIso = new Date().toISOString();
@@ -146,20 +193,11 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
       if (!recipientName) {
         return { success: false, message: "Destinataire obligatoire — aucun dossier de soumission n'a été créé." };
       }
-      await ensureFolder(app, folderPath);
-      const exactFolder = normalizeSafeVaultPath(`${folderPath}/${submissionFolderName(input.submissionProjectName.trim(), recipientName)}`);
-      const existing = app.vault.getAbstractFileByPath(exactFolder);
-      if (existing && !input.forceNewSubmission) {
-        return {
-          success: false,
-          message: "Une soumission existe déjà pour ce projet et ce destinataire.",
-          existingPath: `${exactFolder}/Lettre.md`,
-        };
-      }
-      const submissionFolder = existing ? resolveFolderPath(app, folderPath, submissionFolderName(input.submissionProjectName.trim(), recipientName)) : exactFolder;
-      await ensureFolder(app, submissionFolder);
-      folderPath = submissionFolder;
-      packageFolderPath = normalizeSafeVaultPath(`${submissionFolder}/Dossier à envoyer`);
+      const result = await createSubmissionFolder(app, folderPath, input.submissionProjectName.trim(), recipientName, input.forceNewSubmission);
+      if (!result.success) return result;
+      createdSubmission = result.folder;
+      folderPath = createdSubmission.path;
+      packageFolderPath = normalizeSafeVaultPath(`${folderPath}/Dossier à envoyer`);
       await ensureFolder(app, packageFolderPath);
     }
     await ensureFolder(app, folderPath);
@@ -172,37 +210,50 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
     // la frontmatter (Lot 14D) : `copyPieceJointes` a besoin du nom déjà
     // résolu du courrier pour nommer son propre sous-dossier de pièces
     // jointes.
-    const baseName = input.submissionProjectName ? "Lettre" : input.title.trim() || input.objet.trim() || input.destinataire.trim() || `Courrier-${Date.now()}`;
+    const withoutLetter = input.editorialSubmission?.withoutLetter === true;
+    const baseName = input.submissionProjectName ? (withoutLetter ? "Soumission" : "Lettre") : input.title.trim() || input.objet.trim() || input.destinataire.trim() || `Courrier-${Date.now()}`;
     const path = resolveExportPath(app, folderPath, baseName, "md");
 
     // Les pièces jointes sélectionnées (Lot 14C/14D) sont copiées dans un
     // sous-dossier propre à cette soumission — le courrier référence ces
     // copies, jamais les originaux dispersés dans le projet (voir
     // `copyPieceJointes`).
-    const copiedPieceJointes = packageFolderPath
+    const copiedPieceJointes = input.editorialSubmission ? [] : packageFolderPath
       ? await copyPieceJointes(app, packageFolderPath, null, input.pieceJointes ?? [], input.exportEditorialDocumentDocx)
       : await copyPieceJointes(app, folderPath, baseName, input.pieceJointes ?? []);
-    if (packageFolderPath && input.exportManuscritDocx) {
+    if (!input.editorialSubmission && packageFolderPath && input.exportManuscritDocx) {
       const manuscriptPath = await input.exportManuscritDocx(packageFolderPath, `Manuscrit - ${input.submissionProjectName}`);
       const normalizedManuscriptPath = manuscriptPath ? tryNormalizeSafeVaultPath(manuscriptPath) : null;
-      if (normalizedManuscriptPath && !copiedPieceJointes.includes(normalizedManuscriptPath)) {
+      if (!normalizedManuscriptPath?.startsWith(packageFolderPath + "/")
+        || !(app.vault.getAbstractFileByPath(normalizedManuscriptPath) instanceof TFile)) {
+        throw new Error("Conversion du manuscrit en DOCX impossible.");
+      }
+      if (!copiedPieceJointes.includes(normalizedManuscriptPath)) {
         copiedPieceJointes.unshift(normalizedManuscriptPath);
       }
     }
 
+    let ref = copy ? "" : input.ref.trim();
+    if (copy || (!withoutLetter && !ref && template.fields.includes("ref"))) {
+      ref = await nextChronoRef(host);
+      if (ref === copy?.previousRef) ref = await nextChronoRef(host);
+    }
+
     const fm: CourrierFrontmatter = {
+      ...copy?.frontmatter,
       modele: templateKey,
       locale,
-      id: `crr-${Date.now()}`,
-      date: input.date.trim() || today,
-      objet: input.objet.trim(),
+      id: `crr-${copy ? crypto.randomUUID() : Date.now()}`,
+      date: copy ? formatLetterDate(new Date(), locale) : input.date.trim() || today,
+      objet: copy ? copy.frontmatter.objet : input.objet.trim(),
       suivi: { statut: "Brouillon", ...(input.dateRelance ? { date_relance: input.dateRelance } : {}) },
       created: nowIso,
       updated: nowIso,
     };
     if (ref) fm.ref = ref;
-    if (input.expediteur.trim()) fm.expediteur = input.expediteur.trim();
+    if (!copy && input.expediteur.trim()) fm.expediteur = input.expediteur.trim();
     if (input.destinataire.trim()) fm.destinataire = input.destinataire.trim();
+    if (copy && templateKey === "note") fm.a = fm.destinataire;
     if (copiedPieceJointes.length > 0) fm.pj = copiedPieceJointes;
     if (packageFolderPath) fm.dossier_a_envoyer = packageFolderPath;
     if (input.submissionProjectName) fm.projet = input.submissionProjectName.trim();
@@ -212,20 +263,31 @@ export async function createNewCourrier(app: App, host: ChronoHost, input: NewCo
         || "";
     }
     if (input.modelOrigin) fm.modele_origine = input.modelOrigin;
+    if (input.editorialSubmission) {
+      if (withoutLetter) fm.sans_lettre = true;
+      fm.dossier_editorial = input.editorialSubmission.plan;
+      fm.dossier_attendu = input.editorialSubmission.expected;
+      if (!copy && !withoutLetter && input.expediteur.trim()) fm.signature = input.expediteur.trim().split("\n")[0];
+    }
 
     const yaml = stringifyYaml(fm);
-    // `initialBody` (Lot 14B) : corps déjà préparé par l'appelante (ex.
-    // `createSubmissionDraft`, voir `api.ts`) — prioritaire sur un modèle
-    // de texte choisi dans le dossier configuré, jamais les deux à la
-    // fois : soit on part d'un modèle existant (`templatePath`), soit d'un
-    // corps déjà construit par le code appelant, jamais une fusion des
-    // deux qui n'aurait pas de sens.
-    const templateBody = input.templatePath ? await resolveTemplateBody(app, input.templatePath) : (input.initialBody ?? "");
-    const content = `---\n${yaml}---\n\n${templateBody}`;
+    let body = copy?.rawBody;
+    if (body === undefined) {
+      const templateBody = input.templatePath ? await resolveTemplateBody(app, input.templatePath) : (input.initialBody ?? "");
+      const authoredBody = withoutLetter ? "" : input.editorialSubmission ? editorialLetterBody(templateBody, {
+        sender: input.expediteur, recipient: input.destinataire, subject: input.objet, date: input.date,
+      }) : templateBody;
+      body = "\n\n" + authoredBody;
+    }
+    const content = `---\n${yaml}---${body}`;
 
     const file = await app.vault.create(path, content);
     return { success: true, file, ref };
   } catch (err) {
+    if (createdSubmission) {
+      try { await app.fileManager.trashFile(createdSubmission); }
+      catch (cleanupError) { console.error(cleanupError); }
+    }
     console.error(err);
     const message = `Erreur de création du courrier : ${err instanceof Error ? err.message : String(err)}`;
     return { success: false, message };

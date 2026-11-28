@@ -285,6 +285,9 @@ export function parseYaml(text) {
       } else if (rest === "[]") {
         result[key] = [];
         i++;
+      } else if (rest === "true" || rest === "false") {
+        result[key] = rest === "true";
+        i++;
       } else {
         result[key] = rest.trim();
         i++;

@@ -382,7 +382,8 @@ test("NewCourrierModal : la préférence locale valide du destinataire est prés
 
   assert.equal(locale.value, "tr-TR");
   assert.match(findSetting(modal, "Destinataire").controls[0].value, /34710 Kadıköy \/ İstanbul/);
-  assert.match(findSetting(modal, "Date").controls[0].value, /Ağustos/);
+  const expectedMonth = new Intl.DateTimeFormat("tr-TR", { month: "long" }).format(new Date());
+  assert.ok(findSetting(modal, "Date").controls[0].value.includes(expectedMonth));
   findSetting(modal, "Titre ou nom du fichier").controls[0].change("Courrier Mehmet");
   await withNotices(() => modal.submit());
   assert.equal(extractFrontmatter(app.vault.getAbstractFileByPath("Courrier Mehmet.md").content).locale, "tr-TR");

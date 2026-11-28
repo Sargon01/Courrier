@@ -36,6 +36,9 @@ async function applySuiviValue(app: App, file: TFile, key: string, value: string
       return { success: false, message: "Ce fichier n'est pas reconnu comme un courrier (aucun champ « modele »)." };
     }
 
+    if (key === "statut" && value === "Envoyé" && fm.dossier_editorial && !fm.dossier_archive) {
+      return { success: false, message: "Utilisez Marquer comme envoyé pour archiver les fichiers de cette soumission." };
+    }
     const current = getSuiviField(fm, key);
     const currentStr = typeof current === "string" ? current : "";
     if (currentStr === value) {

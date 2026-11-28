@@ -1,3 +1,5 @@
+import type { TFile } from "obsidian";
+import type { EditorialSubmission } from "./services/editorial-packet.js";
 /** Clé de gabarit de courrier — port fidèle des clés de TEMPLATES
  * (reference/main.js lignes 13-30). */
 export type TemplateKey = "administratif" | "commercial" | "particulier" | "note";
@@ -261,6 +263,7 @@ export interface DocxBuildData {
  * que tapés, jamais encore nettoyés/validés (voir `createNewCourrier`,
  * `services/courrier-files.ts`, pour la logique de nettoyage/repli). */
 export interface NewCourrierInput {
+  sourceLetter?: TFile;
   templateKey: TemplateKey;
   locale?: LetterLocale;
   title: string;
@@ -303,6 +306,7 @@ export interface NewCourrierInput {
   /** Pièces jointes prévues (Lot 14C) — écrites dans `fm.pj` (liste, voir
    * `courrier-submission.ts`) si non vide. */
   pieceJointes?: string[];
+  editorialSubmission?: EditorialSubmission;
 }
 
 /** Réglages persistés du plugin (voir INVENTORY.md §7).
