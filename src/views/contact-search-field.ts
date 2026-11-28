@@ -27,11 +27,15 @@ export class ContactSearchField {
   private fieldKey: "expediteur" | "destinataire";
   private linkedPath: string;
   private textarea: HTMLTextAreaElement | null = null;
+  private search: HTMLInputElement | null = null;
   private resultsEl: HTMLElement | null = null;
   private updateRowEl: HTMLElement | null = null;
   private locale: LetterLocale;
 
-  constructor(app: App, file: TFile, settings: CourrierSettings, fieldKey: "expediteur" | "destinataire", fm: CourrierFrontmatter, localeValue?: unknown) {
+  constructor(app: App, file: TFile, settings: CourrierSettings,
+    fieldKey: "expediteur" | "destinataire", fm: CourrierFrontmatter, localeValue?: unknown,
+    private canSaveOnBlur = () => true,
+  ) {
     this.app = app;
     this.file = file;
     this.settings = settings;
@@ -45,6 +49,7 @@ export class ContactSearchField {
     const searchRow = container.createDiv({ cls: "courrier-panel-contact-search-row" });
     const search = searchRow.createEl("input", { cls: "courrier-panel-contact-search", attr: { type: "text", placeholder: "Rechercher un contact…" } });
     search.addEventListener("input", () => this.renderResults(search.value));
+    this.search = search;
     this.actionButton(searchRow, "courrier-panel-btn-small", "Nouveau contact", () => this.openCreateContactModal());
 
     this.resultsEl = container.createDiv({ cls: "courrier-panel-contact-results" });
@@ -52,6 +57,7 @@ export class ContactSearchField {
     const textarea = container.createEl("textarea", { cls: "courrier-panel-field-textarea", attr: { rows: 3 } });
     textarea.value = value;
     textarea.addEventListener("blur", () => {
+      if (!this.canSaveOnBlur() || textarea.value.trim() === textarea.defaultValue.trim()) return;
       this.saveField(textarea.value).catch((err: unknown) => console.error(err));
     });
     this.textarea = textarea;
@@ -101,8 +107,10 @@ export class ContactSearchField {
    * reste intact. */
   async pickContact(contact: Contact): Promise<void> {
     const value = buildContactBlock(contact, this.locale);
+    if (this.search) this.search.value = "";
     if (this.textarea) this.textarea.value = value;
     await updateField(this.app, this.file, this.fieldKey, value);
+    if (this.textarea?.value === value) this.textarea.defaultValue = value;
     if (typeof contact._filePath === "string") {
       await setSuiviField(this.app, this.file, `${this.fieldKey}_linked_path`, contact._filePath);
       this.linkedPath = contact._filePath;

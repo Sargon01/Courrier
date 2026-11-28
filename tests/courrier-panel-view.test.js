@@ -68,7 +68,7 @@ function createHarness({ activeFile = null, files = [], settings = {} } = {}) {
     openedFiles,
     setActiveFile: (file) => { currentActiveFile = file; },
     fireFileOpen: () => workspaceBus.trigger("file-open"),
-    fireMetadataChanged: () => metadataBus.trigger("changed"),
+    fireMetadataChanged: (file = currentActiveFile) => metadataBus.trigger("changed", file),
     workspaceListenerCount: () => workspaceBus.listenerCount("file-open"),
     metadataListenerCount: () => metadataBus.listenerCount("changed"),
   };
@@ -622,11 +622,106 @@ test("CourrierPanelView : rafraîchissement automatique après modification (met
   assert.ok(textsOf(contentEl).includes("Après modification"));
 });
 
+test("CourrierPanelView : file-open sans cache puis changed du même courrier ne dupliquent pas les sections", async () => {
+  const file = letterFile("Nouveau.md", "modele: commercial\nobjet: Lecture ancienne\n", "Corps.");
+  const { view, app, contentEl, setActiveFile, fireFileOpen, fireMetadataChanged } = createHarness({ files: [file] });
+  await view.onOpen();
+
+  const pending = Promise.withResolvers();
+  let cached = false;
+  app.vault.read = () => pending.promise;
+  app.metadataCache.getFileCache = () => cached ? { frontmatter: { modele: "commercial", objet: "Métadonnées courantes" } } : null;
+  setActiveFile(file);
+  const opened = fireFileOpen();
+  cached = true;
+  await fireMetadataChanged(file);
+  pending.resolve(file.content);
+  await opened;
+
+  const titles = allElements(contentEl).filter(el => el.classes.has("courrier-panel-section-title")).map(el => el.text);
+  assert.deepEqual(titles, ["Document", "Expéditeur", "Destinataire", "Pièces jointes", "Suivi", "Actions"]);
+  assert.ok(textsOf(contentEl).includes("Métadonnées courantes"));
+  assert.ok(!textsOf(contentEl).includes("Lecture ancienne"));
+});
+
+test("CourrierPanelView : un rendu d’un ancien fichier ou d’une vue fermée ne peut plus s’appliquer", async () => {
+  const fileA = letterFile("A.md", "modele: commercial\nobjet: Premier\n", "Corps.");
+  const fileB = letterFile("B.md", "modele: commercial\nobjet: Second\n", "Corps.");
+  const { view, app, contentEl, setActiveFile, fireFileOpen } = createHarness({ activeFile: fileB, files: [fileA] });
+  const getCache = app.metadataCache.getFileCache;
+  app.metadataCache.getFileCache = file => file === fileA ? null : getCache(file);
+  await view.onOpen();
+
+  let pending = Promise.withResolvers();
+  app.vault.read = () => pending.promise;
+  setActiveFile(fileA);
+  let opened = fireFileOpen();
+  setActiveFile(fileB);
+  await fireFileOpen();
+  pending.resolve(fileA.content);
+  await opened;
+  assert.ok(textsOf(contentEl).includes("Second"));
+  assert.ok(!textsOf(contentEl).includes("Premier"));
+
+  pending = Promise.withResolvers();
+  setActiveFile(fileA);
+  opened = fireFileOpen();
+  await view.onClose();
+  pending.resolve(fileA.content);
+  await opened;
+  assert.deepEqual(textsOf(contentEl), []);
+});
+
+test("CourrierPanelView : seule la note active déclenche un rafraîchissement qui conserve le brouillon, le focus et le défilement", async () => {
+  const file = letterFile("Active.md", "modele: commercial\nobjet: Avant\nsignature: Originale\n", "Corps.");
+  const other = letterFile("Autre.md", "modele: commercial\nobjet: Autre\n", "Corps.");
+  const { view, app, contentEl, fireMetadataChanged } = createHarness({ activeFile: file, files: [other] });
+  await view.onOpen();
+  const signature = textareasOf(contentEl)[1];
+  signature.value = "Brouillon";
+  signature.setSelectionRange(1, 4, "forward");
+  signature.focus();
+  contentEl.scrollTop = 75;
+  await fireMetadataChanged(other);
+  assert.equal(textareasOf(contentEl)[1], signature);
+
+  await app.vault.modify(file, file.content.replace("objet: Avant", "objet: Après"));
+  await fireMetadataChanged(file);
+  const current = textareasOf(contentEl)[1];
+  assert.ok(textsOf(contentEl).includes("Après"));
+  assert.equal(current.value, "Brouillon");
+  assert.doesNotMatch(file.content, /signature: Brouillon/u);
+  assert.equal(current.ownerDocument.activeElement, current);
+  assert.deepEqual([current.selectionStart, current.selectionEnd, current.selectionDirection], [1, 4, "forward"]);
+  assert.equal(contentEl.scrollTop, 75);
+});
+
+test("CourrierPanelView : quitter le courrier en cours de saisie enregistre le champ sur ce courrier", async () => {
+  const fileA = letterFile("A.md", "modele: commercial\nobjet: Premier\n", "Corps.");
+  const fileB = letterFile("B.md", "modele: commercial\nobjet: Second\n", "Corps.");
+  const { view, contentEl, setActiveFile, fireFileOpen } = createHarness({ activeFile: fileA, files: [fileB] });
+  await view.onOpen();
+
+  const signature = textareasOf(contentEl)[1];
+  signature.value = "Signature du premier";
+  signature.focus();
+  setActiveFile(fileB);
+  await fireFileOpen();
+
+  assert.match(fileA.content, /signature: Signature du premier/u);
+  assert.doesNotMatch(fileB.content, /signature:/u);
+  assert.equal(textareasOf(contentEl)[1].value, "");
+});
+
 // --- absence de fuite d'événements après fermeture ---
 
 test("CourrierPanelView : les écouteurs sont retirés après fermeture (unload), plus aucun rafraîchissement", async () => {
   const file = letterFile("Demande.md", "modele: administratif\nobjet: Test\n", "Corps.");
   const { view, workspaceListenerCount, metadataListenerCount, fireFileOpen } = createHarness({ activeFile: file });
+  await view.onOpen();
+
+  await view.onOpen();
+  await view.onClose();
   await view.onOpen();
 
   assert.equal(workspaceListenerCount(), 1);

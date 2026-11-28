@@ -17,6 +17,27 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+type PanelInput = HTMLInputElement | HTMLTextAreaElement;
+
+function editableControl(element: HTMLElement | undefined): PanelInput | undefined {
+  return element?.tagName === "INPUT" || element?.tagName === "TEXTAREA" ? element as PanelInput : undefined;
+}
+
+/** Same controls retain their keys even when a section gains a row. */
+function panelControls(container: HTMLElement): Map<string, HTMLElement> {
+  const controls = new Map<string, HTMLElement>();
+  const occurrences = new Map<string, number>();
+  for (const element of Array.from(container.querySelectorAll<HTMLElement>("input, textarea, select, button"))) {
+    const section = element.closest(".courrier-panel-section")?.firstElementChild?.textContent;
+    const label = element.tagName === "BUTTON" ? element.textContent : element.getAttribute("rows");
+    const group = [section, element.tagName, element.className, label].join("|");
+    const occurrence = (occurrences.get(group) ?? 0) + 1;
+    occurrences.set(group, occurrence);
+    controls.set(`${group}|${occurrence}`, element);
+  }
+  return controls;
+}
+
 export const VIEW_TYPE_COURRIER_PANEL = "courrier-panel-view";
 
 /** Sous-ensemble minimal du plugin dont la vue a besoin — pas la classe
@@ -73,6 +94,10 @@ class MarkSubmissionSentModal extends Modal {
 export class CourrierPanelView extends ItemView {
   private plugin: CourrierPanelHost;
   private currentFile: TFile | null = null;
+  private panelOpen = false;
+  private listening = false;
+  private renderRequest = 0;
+  private replacingContent = false;
   private expediteurField: ContactSearchField | null = null;
   private destinataireField: ContactSearchField | null = null;
 
@@ -94,51 +119,106 @@ export class CourrierPanelView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    // `registerEvent` : Obsidian désabonne automatiquement ces écouteurs à
-    // la fermeture de la vue — aucune fuite possible, aucun nettoyage
-    // manuel nécessaire dans `onClose` (voir tests/courrier-panel-view.test.js,
-    // "absence de fuite d'événements").
-    this.registerEvent(this.app.workspace.on("file-open", () => this.render()));
-    this.registerEvent(this.app.metadataCache.on("changed", () => this.render()));
+    this.panelOpen = true;
+    if (!this.listening) {
+      this.listening = true;
+      this.registerEvent(this.app.workspace.on("file-open", () => this.render()));
+      this.registerEvent(this.app.metadataCache.on("changed", file => {
+        if (file === this.activeMarkdownFile()) return this.render();
+      }));
+      this.register(() => {
+        this.listening = false;
+        this.clearPanel();
+      });
+    }
     await this.render();
   }
 
-  async render(): Promise<void> {
-    const container = this.contentEl;
-    container.empty();
-    container.addClass("courrier-panel");
+  onClose(): Promise<void> {
+    this.clearPanel();
+    return Promise.resolve();
+  }
 
-    // Toujours visible, avec ou sans courrier actif — la création n'a pas
-    // besoin d'un courrier déjà ouvert (voir RECONSTRUCTION_PLAN.md, Lot 8 :
-    // "ajouter l'action au ruban ou au panneau Courrier si cela reste simple").
-    const globalActions = container.createDiv({ cls: "courrier-panel-global-actions" });
+  private clearPanel(): void {
+    this.panelOpen = false;
+    this.renderRequest++;
+    this.currentFile = null;
+    this.expediteurField = null;
+    this.destinataireField = null;
+    this.contentEl.empty();
+  }
+
+  private activeMarkdownFile(): TFile | null {
+    const file = this.app.workspace.getActiveFile();
+    return file?.extension === "md" ? file : null;
+  }
+
+  async render(): Promise<void> {
+    if (!this.panelOpen) return;
+    const request = ++this.renderRequest;
+    const file = this.activeMarkdownFile();
+    const fm = file ? await this.readFrontmatter(this.app, file).catch((error: unknown) => {
+      console.error(error);
+      return null;
+    }) : null;
+    if (!this.panelOpen || request !== this.renderRequest || file !== this.activeMarkdownFile()) return;
+
+    // file-open and changed can overlap while Obsidian indexes a new file.
+    // Only the current request may replace the panel and its file context.
+    const container = this.contentEl;
+    const panelWindow = container.win as Window & { createDiv: typeof createDiv };
+    const content = panelWindow.createDiv();
+    const nextFile = fm && isKnownTemplateKey(fm.modele) ? file : null;
+    const previous = panelControls(container);
+    const focusKey = Array.from(previous).find(([, element]) => element === container.ownerDocument.activeElement)?.[0];
+    const sameFile = nextFile === this.currentFile;
+    if (!sameFile && focusKey) previous.get(focusKey)?.blur();
+    if (request !== this.renderRequest || file !== this.activeMarkdownFile()) return;
+    const scrollTop = container.scrollTop;
+
+    this.expediteurField = null;
+    this.destinataireField = null;
+    const globalActions = content.createDiv({ cls: "courrier-panel-global-actions" });
     this.actionButton(globalActions, "courrier-panel-btn mod-cta", "Nouveau courrier", () => this.openNewCourrierModal());
 
-    const file = this.app.workspace.getActiveFile();
-    this.currentFile = file && file.extension === "md" ? file : null;
-
-    if (!this.currentFile) {
-      this.renderEmptyState(container);
-      return;
+    if (nextFile && fm) {
+      this.renderSummary(content, nextFile, buildCourrierSummary(fm), fm);
+    } else if (file) {
+      content.createDiv({ cls: "courrier-panel-empty" }).setText("Ce fichier n'est pas un courrier (aucun modèle reconnu dans sa frontmatter).");
+    } else {
+      this.renderEmptyState(content);
     }
 
-    const fm = await this.readFrontmatter(this.app, this.currentFile);
-
-    // Écart délibéré avec l'original, qui affichait le formulaire complet
-    // pour N'IMPORTE QUEL fichier .md actif, même sans `modele` reconnu
-    // (voir AUDIT-FIDELITE.md §5/§Corrections) — cause directe d'une note
-    // ordinaire (ex. une note Feuillets) affichée comme si c'était un
-    // courrier. Le panneau ne présente désormais le résumé/les actions que
-    // pour un fichier reconnu (`isKnownTemplateKey`, même critère que le
-    // registre et le kanban).
-    if (!isKnownTemplateKey(fm.modele)) {
-      this.currentFile = null;
-      container.createDiv({ cls: "courrier-panel-empty" }).setText("Ce fichier n'est pas un courrier (aucun modèle reconnu dans sa frontmatter).");
-      return;
+    const controls = panelControls(content);
+    for (const [key, element] of controls) {
+      const input = editableControl(element);
+      if (!input) continue;
+      input.defaultValue = input.value;
+      const prior = sameFile ? editableControl(previous.get(key)) : undefined;
+      if (prior && prior.value !== prior.defaultValue) {
+        input.value = prior.value;
+        if (input.hasClass("courrier-panel-contact-search")) input.dispatchEvent(new Event("input"));
+      }
     }
+    const priorFocus = sameFile && focusKey ? editableControl(previous.get(focusKey)) : undefined;
+    const start = priorFocus?.selectionStart;
+    const end = priorFocus?.selectionEnd;
+    const direction = priorFocus?.selectionDirection;
 
-    const summary = buildCourrierSummary(fm);
-    this.renderSummary(container, summary, fm);
+    this.currentFile = nextFile;
+    container.addClass("courrier-panel");
+    this.replacingContent = true;
+    try {
+      container.replaceChildren(...Array.from(content.childNodes));
+      if (sameFile && focusKey) {
+        const target = controls.get(focusKey);
+        target?.focus({ preventScroll: true });
+        if (start != null && end != null) editableControl(target)?.setSelectionRange(start, end, direction ?? undefined);
+      }
+    } finally {
+      this.replacingContent = false;
+    }
+    container.scrollTop = scrollTop;
   }
 
   private async readFrontmatter(app: App, file: TFile): Promise<CourrierFrontmatter> {
@@ -158,10 +238,9 @@ export class CourrierPanelView extends ItemView {
    * sur les réglages, voir AUDIT-FIDELITE.md), et des formules d'appel/
    * politesse (`FORMULES_APPEL`/`FORMULES_POLITESSE`, portées au Lot 1
    * mais jamais utilisées avant ce lot). */
-  private renderSummary(container: HTMLElement, summary: ReturnType<typeof buildCourrierSummary>, fm: CourrierFrontmatter): void {
-    const file = this.currentFile;
-    if (!file) return;
+  private renderSummary(container: HTMLElement, file: TFile, summary: ReturnType<typeof buildCourrierSummary>, fm: CourrierFrontmatter): void {
     const profile = getLetterProfile(fm.locale);
+    const canSaveOnBlur = () => !this.replacingContent;
 
     const toolbar = container.createDiv({ cls: "courrier-panel-toolbar" });
     this.actionButton(toolbar, "courrier-panel-btn", "Ouvrir le courrier", () => this.openCurrentFile());
@@ -178,14 +257,14 @@ export class CourrierPanelView extends ItemView {
     });
 
     this.renderSection(container, "Expéditeur", (body) => {
-      this.expediteurField = new ContactSearchField(this.app, file, this.plugin.settings, "expediteur", fm, fm.locale);
+      this.expediteurField = new ContactSearchField(this.app, file, this.plugin.settings, "expediteur", fm, fm.locale, canSaveOnBlur);
       this.expediteurField.render(body, asString(fm.expediteur));
-      this.renderTextField(body, "Lieu d'envoi", "lieu", asString(fm.lieu) || this.plugin.settings.expediteurLieuSignature);
-      this.renderEditableField(body, "Signature", "signature", asString(fm.signature), 2);
+      this.renderTextField(body, file, "Lieu d'envoi", "lieu", asString(fm.lieu) || this.plugin.settings.expediteurLieuSignature);
+      this.renderEditableField(body, file, "Signature", "signature", asString(fm.signature), 2);
     });
 
     this.renderSection(container, "Destinataire", (body) => {
-      this.destinataireField = new ContactSearchField(this.app, file, this.plugin.settings, "destinataire", fm, fm.locale);
+      this.destinataireField = new ContactSearchField(this.app, file, this.plugin.settings, "destinataire", fm, fm.locale, canSaveOnBlur);
       this.destinataireField.render(body, asString(fm.destinataire));
     });
 
@@ -254,7 +333,16 @@ export class CourrierPanelView extends ItemView {
 
     const addRow = container.createDiv({ cls: "courrier-panel-pj-add-row" });
     const input = addRow.createEl("input", { cls: "courrier-panel-field-input", attr: { type: "text", placeholder: "Chemin du fichier à joindre" } });
-    this.actionButton(addRow, "courrier-panel-btn-small", "Ajouter", () => this.applyAddPieceJointe(file, input.value));
+    this.actionButton(addRow, "courrier-panel-btn-small", "Ajouter", async () => {
+      const path = input.value;
+      if (!path.trim()) return;
+      input.value = "";
+      try { await this.applyAddPieceJointe(file, path); }
+      catch (error) {
+        if (!input.value) input.value = path;
+        throw error;
+      }
+    });
   }
 
   async openPieceJointe(path: string): Promise<void> {
@@ -285,13 +373,10 @@ export class CourrierPanelView extends ItemView {
 
   /** Champ texte simple (une ligne) éditable — écrit via `updateField`
    * (Lot 2) au `blur`. Utilisé pour le lieu d'envoi. */
-  private renderTextField(container: HTMLElement, label: string, key: string, value: string): void {
+  private renderTextField(container: HTMLElement, file: TFile, label: string, key: string, value: string): void {
     container.createDiv({ cls: "courrier-panel-field-label", text: label });
     const input = container.createEl("input", { cls: "courrier-panel-field-input", attr: { type: "text" } });
-    input.value = value;
-    input.addEventListener("blur", () => {
-      this.saveField(key, input.value).catch((err: unknown) => console.error(err));
-    });
+    this.bindField(input, file, key, value);
   }
 
   /** Champ multi-lignes éditable — écrit via `updateField` (Lot 2) au
@@ -299,18 +384,22 @@ export class CourrierPanelView extends ItemView {
    * seul sur `metadataCache.on('changed')` (voir `onOpen`), déclenché par
    * `updateField`/`processFrontMatter` : pas besoin de forcer un second
    * rendu ici, qui ferait perdre le focus en cours de saisie. */
-  private renderEditableField(container: HTMLElement, label: string, key: string, value: string, rows = 3): void {
+  private renderEditableField(container: HTMLElement, file: TFile, label: string, key: string, value: string, rows = 3): void {
     container.createDiv({ cls: "courrier-panel-field-label", text: label });
     const textarea = container.createEl("textarea", { cls: "courrier-panel-field-textarea", attr: { rows } });
-    textarea.value = value;
-    textarea.addEventListener("blur", () => {
-      this.saveField(key, textarea.value).catch((err: unknown) => console.error(err));
+    this.bindField(textarea, file, key, value);
+  }
+
+  private bindField(input: PanelInput, file: TFile, key: string, value: string): void {
+    input.value = value;
+    input.addEventListener("blur", () => {
+      if (this.replacingContent || input.value.trim() === input.defaultValue.trim()) return;
+      this.saveField(key, input.value, file).catch((err: unknown) => console.error(err));
     });
   }
 
-  async saveField(key: string, value: string): Promise<void> {
-    if (!this.currentFile) return;
-    await updateField(this.app, this.currentFile, key, value);
+  async saveField(key: string, value: string, file = this.currentFile): Promise<void> {
+    if (file) await updateField(this.app, file, key, value);
   }
 
   /** Formules d'appel/politesse (Lot 14A) — restaure l'insertion dans le
@@ -423,7 +512,10 @@ export class CourrierPanelView extends ItemView {
     dateInput.value = relance;
     this.actionButton(row, "courrier-panel-btn-small", "Définir une relance", () => this.applyRelance(dateInput.value));
     if (relance) {
-      this.actionButton(row, "courrier-panel-btn-small", "Supprimer la relance", () => this.applyClearRelance());
+      this.actionButton(row, "courrier-panel-btn-small", "Supprimer la relance", () => {
+        dateInput.value = relance;
+        return this.applyClearRelance();
+      });
     }
   }
 

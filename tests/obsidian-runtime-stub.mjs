@@ -29,12 +29,15 @@ export const Platform = {
 export class Component {
   constructor() {
     this._registeredEvents = [];
+    this._registeredCleanup = [];
   }
   load() {}
   unload() {
     for (const ref of this._registeredEvents) ref?.unsubscribe?.();
     this._registeredEvents = [];
+    for (const callback of this._registeredCleanup.splice(0)) callback();
   }
+  register(callback) { this._registeredCleanup.push(callback); }
   registerEvent(eventRef) {
     this._registeredEvents.push(eventRef);
     return eventRef;
