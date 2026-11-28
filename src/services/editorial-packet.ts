@@ -1,10 +1,10 @@
-import { TFile, TFolder, type App } from "obsidian";
+import { Notice, TFile, TFolder, type App } from "obsidian";
 import { isKnownTemplateKey } from "../constants.js";
 import type { CourrierSettings } from "../types.js";
 import { preparePrintView } from "../export/print-view.js";
 import { prepareCourrierDocx } from "../export/docx-export.js";
 import { PRINT_DOCUMENT_CSS } from "../export/print-document.js";
-import { extractFrontmatter } from "../utils/frontmatter.js";
+import { extractFrontmatter, submissionStatus, waitForSubmissionArchive, withSubmissionWrite } from "../utils/frontmatter.js";
 import { tryNormalizeSafeVaultPath } from "../utils/vault-path.js";
 import { resolvePageGeometry } from "../export/layout-geometry.js";
 import { resolveEffectiveLetterFont } from "../export/layout-runtime.js";
@@ -49,7 +49,9 @@ interface FeuilletsPacketApi {
   open(plan: EditorialPacket, options: {
     destination: string;
     letter?: PacketLetter;
+    expected: string[];
     canWrite(): Promise<boolean>;
+    write(operation: () => Promise<void>): Promise<boolean>;
   }): Promise<void>;
   readLetterSource(plan: EditorialPacket): Promise<string | undefined>;
 }
@@ -74,26 +76,44 @@ export function editorialSubmission(fm: Record<string, unknown>): EditorialSubmi
   const plan = fm.dossier_editorial;
   const expected = fm.dossier_attendu;
   if (!isEditorialPacket(plan) || !Array.isArray(expected) || !expected.length) return undefined;
-  if (!expected.every((name): name is string => typeof name === "string"
+  if (new Set(expected).size !== expected.length || !expected.every((name): name is string => typeof name === "string"
     && /^[^/\\]+\.(?:pdf|docx)$/iu.test(name) && [...name].every(character => character.charCodeAt(0) >= 32))) return undefined;
   return { plan, expected, ...(fm.sans_lettre === true ? { withoutLetter: true } : {}) };
 }
 
-export function submissionRecord(folder: TFolder): TFile | undefined {
-  return folder.children.find((child): child is TFile => child instanceof TFile && child.name === "Lettre.md")
-    ?? folder.children.find((child): child is TFile => child instanceof TFile && child.name === "Soumission.md")
-    ?? folder.children.find((child): child is TFile => child instanceof TFile && child.extension === "md");
+function recordCandidates(folder: TFolder): TFile[] {
+  const rank = (file: TFile) => file.name === "Lettre.md" || file.name === "Soumission.md" ? 0 : 1;
+  return folder.children.filter((child): child is TFile => child instanceof TFile && child.extension === "md")
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+export function isSubmissionRecord(fm: Record<string, unknown>): boolean {
+  return isKnownTemplateKey(fm.modele) && (fm.dossier_editorial !== undefined
+    || typeof fm.dossier_a_envoyer === "string" || typeof fm.dossier_archive === "string"
+    || (typeof fm.projet === "string" && !!fm.projet.trim()));
+}
+
+export async function readSubmissionRecord(app: App, folder: TFolder): Promise<{ file: TFile; fm: Record<string, unknown> } | undefined> {
+  for (const file of recordCandidates(folder)) {
+    const fm = await app.vault.read(file).then(extractFrontmatter, () => app.metadataCache.getFileCache(file)?.frontmatter);
+    if (fm && isSubmissionRecord(fm)) return { file, fm };
+  }
+  return undefined;
 }
 
 export function submissionRecipient(fm: Record<string, unknown>): string | undefined {
+  const address = fm.modele === "note" ? fm.a ?? fm.destinataire : fm.destinataire;
+  const lines = typeof address === "string" ? address.split(/\r?\n/u) : Array.isArray(address) ? address : [];
   return (typeof fm.destinataire_nom === "string" && fm.destinataire_nom.trim())
-    || (typeof fm.destinataire === "string" ? fm.destinataire.split("\n").map(line => line.trim()).find(Boolean) : undefined)
+    || lines.find((line): line is string => typeof line === "string" && !!line.trim())?.trim()
     || undefined;
 }
 
+export const SUBMISSION_STAGING_PREFIX = "Archivage en cours - ";
+
 export function submissionEdition(letter: TFile): TFolder | null {
   const submissions = letter.parent?.parent;
-  return submissions?.name === "Soumissions" ? submissions.parent : null;
+  return submissions?.name === "Soumissions" && !letter.parent?.name.startsWith(SUBMISSION_STAGING_PREFIX) ? submissions.parent : null;
 }
 
 function recordedEdition(fm: Record<string, unknown>): string | null {
@@ -118,8 +138,21 @@ export function submissionArchive(app: App, letter: TFile, fm: Record<string, un
   return folder instanceof TFolder ? folder : null;
 }
 
-/** Vault paths persisted by an earlier draft follow the project after moving
- * or importing its physical tree. Keep the original YAML and sent files. */
+function remapPath(path: string, from: string, to: string): string {
+  return path === from || path.startsWith(from + "/") ? to + path.slice(from.length) : path;
+}
+
+function mapPlanPaths(plan: EditorialPacket, map: (path: string) => string): EditorialPacket {
+  return {
+    ...plan,
+    projectRoot: map(plan.projectRoot),
+    sources: plan.sources.map(map),
+    ...(plan.letterSource ? { letterSource: map(plan.letterSource) } : {}),
+    ...(plan.excerpt ? { excerpt: map(plan.excerpt) } : {}),
+  };
+}
+
+/** Resolve paths relative to the current project after a portable import. */
 export function submissionPlan(letter: TFile, fm: Record<string, unknown>, plan: EditorialPacket): EditorialPacket {
   const current = submissionEdition(letter)?.path;
   const previous = recordedEdition(fm);
@@ -128,17 +161,41 @@ export function submissionPlan(letter: TFile, fm: Record<string, unknown>, plan:
   const from = projectPath(previous);
   const to = projectPath(current);
   if (!from || !to) return plan;
-  const relocate = (path: string) => {
-    if (path !== from && !path.startsWith(from + "/")) throw new Error("Chemin source du dossier introuvable dans le projet.");
-    return to + path.slice(from.length);
-  };
-  return {
-    ...plan,
-    projectRoot: relocate(plan.projectRoot),
-    sources: plan.sources.map(relocate),
-    ...(plan.letterSource ? { letterSource: relocate(plan.letterSource) } : {}),
-    ...(plan.excerpt ? { excerpt: relocate(plan.excerpt) } : {}),
-  };
+  return mapPlanPaths(plan, path => path === previous || path.startsWith(previous + "/")
+    ? remapPath(path, previous, current) : remapPath(path, from, to));
+}
+
+export function isArchivedPath(path: string): boolean {
+  return path.split("/").includes("Versions envoyées");
+}
+
+export async function remapSubmissionSources(app: App, oldPath: string, newPath: string): Promise<void> {
+  if (isArchivedPath(oldPath) || oldPath.slice(oldPath.lastIndexOf("/") + 1).startsWith(SUBMISSION_STAGING_PREFIX)) return;
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (!submissionEdition(file) || isArchivedPath(file.path)) continue;
+    let pending: Promise<void> | undefined;
+    while ((pending = waitForSubmissionArchive(file))) await pending;
+    try {
+      await withSubmissionWrite(file, async () => {
+        const fm = extractFrontmatter(await app.vault.read(file));
+        const data = editorialSubmission(fm);
+        if (!data || !isSubmissionRecord(fm) || isSent(fm)) return;
+        const resolved = submissionPlan(file, fm, data.plan);
+        const plan = mapPlanPaths(resolved, path => remapPath(path, oldPath, newPath));
+        const destination = submissionDestination(app, file, fm);
+        const packagePath = destination?.path ?? fm.dossier_a_envoyer;
+        if (JSON.stringify(plan) === JSON.stringify(data.plan) && packagePath === fm.dossier_a_envoyer) return;
+        await app.fileManager.processFrontMatter(file, (current: Record<string, unknown>) => {
+          if (isSent(current)) return;
+          current.dossier_editorial = plan;
+          current.dossier_a_envoyer = packagePath;
+        });
+      });
+    } catch (error) {
+      console.error("Impossible d’actualiser les sources de la soumission", file.path, error);
+      new Notice(`Impossible d’actualiser les sources de la soumission · ${file.path}`);
+    }
+  }
 }
 
 export function missingPacketFiles(folder: TFolder | undefined | null, expected: readonly string[]): string[] {
@@ -150,8 +207,7 @@ function packetHeading(identity?: PacketIdentity): string {
 }
 
 export function isSent(fm: Record<string, unknown>): boolean {
-  const suivi = fm.suivi;
-  return typeof fm.dossier_archive === "string" || Boolean(suivi && typeof suivi === "object" && "statut" in suivi && suivi.statut === "Envoyé");
+  return typeof fm.dossier_archive === "string" || submissionStatus(fm) === "Envoyé";
 }
 
 function escapeText(text: string): string {
@@ -192,7 +248,7 @@ export function getPacketLetter(app: App, settings: CourrierSettings, filePath: 
   if (!(file instanceof TFile) || file.extension !== "md") return undefined;
   const fm = app.metadataCache.getFileCache(file)?.frontmatter;
   if (!fm || fm.sans_lettre === true || !isKnownTemplateKey(fm.modele)) return undefined;
-  const tracked = !!submissionEdition(file) && !!file.parent && submissionRecord(file.parent) === file;
+  const tracked = !!submissionEdition(file) && !isArchivedPath(file.path) && isSubmissionRecord(fm);
 
   const render = letterRenderer(app, settings, file);
   const ensureLetter = async () => {
@@ -223,9 +279,28 @@ export async function openEditorialSubmission(app: App, settings: CourrierSettin
   if (!destination) throw new Error("Le dossier à envoyer est introuvable.");
   const api = feuilletsPacketApi(app);
   if (!api) throw new Error("Activez Feuillets pour composer ce dossier.");
-  await api.open(submissionPlan(file, fm, data.plan), {
-    destination: destination.path,
-    canWrite: async () => !isSent(extractFrontmatter(await app.vault.read(file))),
+  const plan = submissionPlan(file, fm, data.plan);
+  const destinationPath = destination.path;
+  const canWrite = async () => {
+    if (waitForSubmissionArchive(file)) return false;
+    const current = extractFrontmatter(await app.vault.read(file));
+    const packet = editorialSubmission(current);
+    return !!packet && !isSent(current) && submissionDestination(app, file, current)?.path === destinationPath
+      && JSON.stringify(packet.expected) === JSON.stringify(data.expected)
+      && JSON.stringify(submissionPlan(file, current, packet.plan)) === JSON.stringify(plan);
+  };
+  await api.open(plan, {
+    destination: destinationPath,
+    expected: data.expected,
+    canWrite,
+    write: async operation => {
+      if (waitForSubmissionArchive(file)) return false;
+      return withSubmissionWrite(file, async () => {
+        if (!await canWrite()) return false;
+        await operation();
+        return true;
+      });
+    },
     ...(data.withoutLetter ? {} : { letter: letterRenderer(app, settings, file) }),
   });
 }

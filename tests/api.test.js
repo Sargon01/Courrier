@@ -213,7 +213,7 @@ function submissionFixture({ name, letter, packagePath, packageFiles = [], front
     new TFolder("Roman1/Edition/Soumissions", []),
     new TFolder(submissionPath, []),
   ];
-  if (letter) entries.push(new TFile(`${submissionPath}/Lettre.md`, `---\n${frontmatter}---\n\nLettre.`));
+  if (letter) entries.push(new TFile(`${submissionPath}/Lettre.md`, `---\nmodele: commercial\nprojet: Roman\n${frontmatter}---\n\nLettre.`));
   if (packagePath) entries.push(new TFolder(packagePath, []));
   for (const file of packageFiles) entries.push(new TFile(`${packagePath}/${file}`, ""));
   return entries;
@@ -491,4 +491,26 @@ test("une soumission documentaire garde son suivi sans produire de lettre", asyn
   assert.equal(extractBody(record.content), "");
   assert.equal(editorialSubmission(extractFrontmatter(record.content)).withoutLetter, true);
   assert.equal(getPacketLetter(app, {}, record.path), undefined);
+});
+
+test("le suivi ignore les notes ordinaires et lit l’ancien YAML de la véritable fiche renommée", async () => {
+  const { listProjectSubmissions } = await import(modulePath("src/api.js"));
+  const { suiviDate, updateField } = await import(modulePath("src/utils/frontmatter.js"));
+  const path = "Roman1/Edition/Soumissions/Maison";
+  const note = new TFile(path + "/Lettre.md", "---\nmodele: commercial\nobjet: Courrier sans soumission\n---\n");
+  const record = new TFile(path + "/Dépôt du roman.md", "---\nmodele: commercial\nprojet: Roman\n"
+    + "destinataire_nom: Ancienne maison\ndestinataire: Ancienne maison\nstatut: envoye\ndate_envoi: 2026-08-30\n"
+    + "date_relance: 2026-09-30T00:00:00Z\n---\n");
+  const ignored = submissionFixture({ name: "Notes", letter: false });
+  ignored.push(new TFile("Roman1/Edition/Soumissions/Notes/Soumission.md", "# Notes"));
+  const { app } = createFakeVault([...ignored, new TFolder(path), note, record]);
+  await updateField(app, record, "destinataire", "Nouvelle maison\nParis");
+  const [summary, other] = await listProjectSubmissions({ app }, "Roman1/Edition");
+  assert.equal(other, undefined);
+  assert.equal(summary.letterPath, record.path);
+  assert.equal(summary.recipient, "Nouvelle maison");
+  assert.equal(summary.status, "Envoyé");
+  assert.equal(summary.sentDate, "2026-08-30");
+  assert.equal(summary.reminderDate, "2026-09-30");
+  assert.equal(suiviDate(new Date("2026-10-11T00:00:00Z")), "2026-10-11");
 });

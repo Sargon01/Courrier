@@ -1,4 +1,4 @@
-import { getPacketLetter } from "./services/editorial-packet.js";
+import { getPacketLetter, remapSubmissionSources } from "./services/editorial-packet.js";
 import { Notice, Plugin } from "obsidian";
 import { DEFAULT_SETTINGS, type CourrierSettings } from "./types.js";
 import { exportCourrierDocx } from "./export/docx-export.js";
@@ -38,6 +38,12 @@ export default class CourrierPlugin extends Plugin {
 
   async onload(): Promise<void> {
     await this.loadSettings();
+    let submissionRenames = Promise.resolve();
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      const newPath = file.path;
+      submissionRenames = submissionRenames.then(() => remapSubmissionSources(this.app, oldPath, newPath))
+        .catch((error: unknown) => console.error("Impossible d’actualiser les sources des soumissions", error));
+    }));
     this.addSettingTab(new CourrierSettingTab(this.app, this));
 
     this.registerView(VIEW_TYPE_COURRIER_PANEL, (leaf) => new CourrierPanelView(leaf, this));

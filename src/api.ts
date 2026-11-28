@@ -1,11 +1,11 @@
 import { isKnownTemplateKey } from "./constants.js";
-import { editorialSubmission, feuilletsPacketApi, missingPacketFiles, openEditorialSubmission, submissionDestination, submissionArchive, submissionPlan, submissionRecord, submissionRecipient, type PacketLetter, type EditorialSubmission } from "./services/editorial-packet.js";
+import { editorialSubmission, feuilletsPacketApi, missingPacketFiles, openEditorialSubmission, submissionDestination, submissionArchive, submissionPlan, readSubmissionRecord, submissionRecipient, SUBMISSION_STAGING_PREFIX, type PacketLetter, type EditorialSubmission } from "./services/editorial-packet.js";
 import { TFile, TFolder, type App } from "obsidian";
 import { NewCourrierModal } from "./modals/new-courrier-modal.js";
 import type { ChronoHost } from "./services/chrono.js";
 import { exportCourrierDocx, type ExportDocxResult } from "./export/docx-export.js";
 import { markSubmissionAsSent, type MarkAsSentResult } from "./services/courrier-submission.js";
-import { extractFrontmatter } from "./utils/frontmatter.js";
+import { getSuiviField, submissionStatus, suiviDate, extractFrontmatter } from "./utils/frontmatter.js";
 import type { CourrierSettings, LetterLocale } from "./types.js";
 import { resolveLetterLocale } from "./services/letter-locale.js";
 import { normalizeSafeVaultPath, tryNormalizeSafeVaultPath } from "./utils/vault-path.js";
@@ -194,13 +194,8 @@ export function resolveSubmissionFolderPath(editionFolderPath: string | undefine
   return normalizeSafeVaultPath(`${editionPath}/Soumissions`);
 }
 
-/** API publique de Courrier (Lot 14B, voir `main.ts` : `plugin.api`, même
- * convention que Feuillets — `app.plugins.plugins["courrier"].api`).
- * Surface volontairement minimale : une seule méthode, qui ne fait
- * qu'OUVRIR la modale de création déjà préremplie — jamais de création
- * silencieuse, jamais d'envoi, jamais de contact ou d'expéditeur imposé.
- * L'utilisatrice garde la main sur chaque champ avant de cliquer "Créer"
- * elle-même (voir `NewCourrierModal`). */
+/** API publique de Courrier utilisée par les compagnons pour préparer,
+ * composer et suivre les soumissions dans le coffre. */
 export interface CourrierPublicApi {
   getPacketLetter(filePath: string): PacketLetter | undefined;
   prepareSubmissionFromLetter(data: SubmissionLetterData): Promise<PrepareSubmissionFromLetterResult>;
@@ -232,29 +227,17 @@ function submissionPackage(app: App, folder: TFolder, fm: Record<string, unknown
   return conventional instanceof TFolder ? conventional : undefined;
 }
 
-async function submissionSummary(app: App, folder: TFolder): Promise<ProjectSubmissionSummary> {
-  const letter = submissionRecord(folder);
-  let fm: Record<string, unknown> = {};
-  if (letter) {
-    try {
-      fm = extractFrontmatter(await app.vault.read(letter));
-    } catch {
-      const cached = app.metadataCache.getFileCache(letter)?.frontmatter;
-      if (cached && typeof cached === "object" && !Array.isArray(cached)) fm = cached;
-    }
-  }
-
+async function submissionSummary(app: App, folder: TFolder): Promise<ProjectSubmissionSummary | undefined> {
+  const record = await readSubmissionRecord(app, folder);
+  if (!record) return undefined;
+  const { file: letter, fm } = record;
   const recipient = submissionRecipient(fm) ?? folder.name;
-  const rawSuivi = fm.suivi;
-  const suivi = rawSuivi && typeof rawSuivi === "object" && !Array.isArray(rawSuivi)
-    ? rawSuivi as Record<string, unknown>
-    : {};
-  const status = nonEmptyString(suivi.statut) ?? "Brouillon";
-  const sentDate = nonEmptyString(suivi.date_envoi);
-  const reminderDate = nonEmptyString(suivi.date_relance);
+  const status = submissionStatus(fm);
+  const sentDate = suiviDate(getSuiviField(fm, "date_envoi"));
+  const reminderDate = suiviDate(getSuiviField(fm, "date_relance"));
   const data = editorialSubmission(fm);
-  const packet = data && letter ? submissionDestination(app, letter, fm) : submissionPackage(app, folder, fm);
-  const archived = letter && fm.dossier_archive ? submissionArchive(app, letter, fm) : null;
+  const packet = data ? submissionDestination(app, letter, fm) : submissionPackage(app, folder, fm);
+  const archived = fm.dossier_archive ? submissionArchive(app, letter, fm) : null;
   const tracked = fm.dossier_archive ? archived : packet;
   const missing = data ? missingPacketFiles(tracked, data.expected)
     : fm.dossier_editorial ? ["Configuration du dossier invalide"] : undefined;
@@ -262,7 +245,7 @@ async function submissionSummary(app: App, folder: TFolder): Promise<ProjectSubm
   const lowerNames = docxFiles.map((file) => file.basename.toLocaleLowerCase("fr"));
 
   return {
-    ...(letter ? fm.sans_lettre === true ? { recordPath: letter.path } : { letterPath: letter.path } : {}),
+    ...(fm.sans_lettre === true ? { recordPath: letter.path } : { letterPath: letter.path }),
     ...(packet ? { folderPath: packet.path } : {}),
     ...(archived ? { archivePath: archived.path } : {}),
     recipient,
@@ -289,9 +272,9 @@ export async function listProjectSubmissions(
   const submissions = host.app.vault.getAbstractFileByPath(submissionsPath);
   if (!(submissions instanceof TFolder)) return [];
   const folders = submissions.children.filter((child): child is TFolder =>
-    child instanceof TFolder && child.name !== "Versions envoyées" && !!submissionRecord(child));
+    child instanceof TFolder && child.name !== "Versions envoyées" && !child.name.startsWith(SUBMISSION_STAGING_PREFIX));
   const summaries = await Promise.all(folders.map((folder) => submissionSummary(host.app, folder)));
-  return [...summaries].sort((a, b) => a.recipient.localeCompare(b.recipient, "fr"));
+  return summaries.filter(summary => summary !== undefined).sort((a, b) => a.recipient.localeCompare(b.recipient, "fr"));
 }
 
 async function submissionFile(host: ApiHost, filePath: string): Promise<{ file: TFile; fm: Record<string, unknown> } | null> {
@@ -339,7 +322,7 @@ export async function prepareSubmissionFromLetter(host: ApiHost, data: Submissio
     }
     const { file, fm } = resolved;
     const submissions = resolveSubmissionFolderPath(edition);
-    if (file.parent?.parent?.path === submissions && submissionRecord(file.parent) === file && isKnownTemplateKey(fm.modele)) {
+    if (file.parent?.parent?.path === submissions && (await readSubmissionRecord(host.app, file.parent))?.file === file && isKnownTemplateKey(fm.modele)) {
       return { success: true, path: file.path };
     }
     const directories = file.path.slice(edition.length + 1).split("/").slice(0, -1);
@@ -368,9 +351,10 @@ export async function markApiSubmissionAsSent(
   filePath: string,
   dates: { dateEnvoi?: string; dateRelance?: string } = {}
 ): Promise<MarkAsSentResult> {
-  const resolved = await submissionFile(host, filePath);
-  if (!resolved) return { success: false, message: "Lettre de soumission introuvable." };
-  return markSubmissionAsSent(host.app, resolved.file, resolved.fm, dates);
+  const path = tryNormalizeSafeVaultPath(filePath);
+  const file = path ? host.app.vault.getAbstractFileByPath(path) : null;
+  if (!(file instanceof TFile)) return { success: false, message: "Lettre de soumission introuvable." };
+  return markSubmissionAsSent(host.app, file, dates);
 }
 
 export async function openSubmissionPacket(host: ApiHost, filePath: string): Promise<{ success: boolean; message?: string }> {

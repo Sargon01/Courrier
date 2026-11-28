@@ -1,5 +1,35 @@
 import { parseYaml, type App, type TFile } from "obsidian";
 import type { CourrierFrontmatter } from "../types.js";
+import { STATUTS } from "../constants.js";
+
+const archiveLocks = new WeakMap<TFile, Promise<void>>();
+const activeWrites = new WeakMap<TFile, number>();
+
+export function beginSubmissionArchive(file: TFile): (() => void) | undefined {
+  if (archiveLocks.has(file) || activeWrites.has(file)) return undefined;
+  let complete: () => void = () => {};
+  archiveLocks.set(file, new Promise<void>(resolve => { complete = resolve; }));
+  return () => {
+    archiveLocks.delete(file);
+    complete();
+  };
+}
+
+export function waitForSubmissionArchive(file: TFile): Promise<void> | undefined {
+  return archiveLocks.get(file);
+}
+
+export async function withSubmissionWrite<T>(file: TFile, write: () => Promise<T>): Promise<T> {
+  if (archiveLocks.has(file)) throw new Error("L’archivage de cette soumission est en cours.");
+  activeWrites.set(file, (activeWrites.get(file) ?? 0) + 1);
+  try {
+    return await write();
+  } finally {
+    const count = activeWrites.get(file) ?? 1;
+    if (count === 1) activeWrites.delete(file);
+    else activeWrites.set(file, count - 1);
+  }
+}
 
 /** Détermine si une valeur simple doit être traitée comme vide. */
 function isBlankValue(value: unknown): boolean {
@@ -30,6 +60,20 @@ export function getSuiviField(fm: CourrierFrontmatter, key: string): unknown {
   return fm[key];
 }
 
+export function submissionStatus(fm: CourrierFrontmatter): string {
+  const status = getSuiviField(fm, "statut");
+  if (typeof status !== "string" || !status.trim()) return "Brouillon";
+  const normalize = (value: string) => value.trim().normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return STATUTS.find(value => normalize(value) === normalize(status)) ?? status.trim();
+}
+
+export function suiviDate(value: unknown): string | undefined {
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString().slice(0, 10);
+  if (typeof value !== "string") return undefined;
+  const date = /^(\d{4}-\d{2}-\d{2})(?:$|[T ]\d{2}:\d{2})/u.exec(value.trim())?.[1];
+  return date ?? (value.trim() || undefined);
+}
+
 /** Écrit un champ dans le sous-objet `suivi`, en nettoyant tout doublon à
  * l'ancien emplacement (racine) — port fidèle de `setSuiviField`
  * (reference/main.js lignes 82-90).
@@ -42,7 +86,7 @@ export function getSuiviField(fm: CourrierFrontmatter, key: string): unknown {
  * ou non de ce plugin — reste intacte : `processFrontMatter` ne mute que
  * l'objet passé au callback, jamais le corps Markdown du fichier. */
 export async function setSuiviField(app: App, file: TFile, key: string, value: unknown): Promise<void> {
-  await app.fileManager.processFrontMatter(file, (fm: CourrierFrontmatter) => {
+  await withSubmissionWrite(file, () => app.fileManager.processFrontMatter(file, (fm: CourrierFrontmatter) => {
     if (!fm.suivi) fm.suivi = {};
     const suivi = fm.suivi;
     if (!isBlankValue(value)) suivi[key] = value;
@@ -50,7 +94,7 @@ export async function setSuiviField(app: App, file: TFile, key: string, value: u
     delete fm[key];
     if (Object.keys(fm.suivi).length === 0) delete fm.suivi;
     fm.updated = new Date().toISOString();
-  });
+  }));
 }
 
 /** Écrit un champ à la racine de la frontmatter — port fidèle de
@@ -59,11 +103,27 @@ export async function setSuiviField(app: App, file: TFile, key: string, value: u
  * de suivi (voir `setSuiviField`). Une valeur vide supprime la clé plutôt
  * que d'y stocker une chaîne vide. */
 export async function updateField(app: App, file: TFile, key: string, value: string): Promise<void> {
-  await app.fileManager.processFrontMatter(file, (fm: CourrierFrontmatter) => {
-    if (value && value.trim() !== "") fm[key] = value.trim();
+  await withSubmissionWrite(file, () => app.fileManager.processFrontMatter(file, (fm: CourrierFrontmatter) => {
+    const text = value.trim();
+    const previous = fm[key];
+    if (text) fm[key] = text;
     else delete fm[key];
+    if ((key === "destinataire" || (key === "a" && fm.modele === "note"))
+      && (fm.dossier_a_envoyer || fm.dossier_editorial || "destinataire_nom" in fm)) {
+      const firstLine = (address: string) => address.split(/\r?\n/u).map(line => line.trim()).find(Boolean);
+      const name = firstLine(text);
+      const oldName = typeof previous === "string" ? firstLine(previous) : Array.isArray(previous)
+        ? firstLine(previous.filter(line => typeof line === "string").join("\n")) : undefined;
+      if (!name) delete fm.destinataire_nom;
+      else if (name !== oldName || !fm.destinataire_nom) fm.destinataire_nom = name;
+      if (fm.modele === "note") {
+        const alternate = key === "a" ? "destinataire" : "a";
+        if (text) fm[alternate] = text;
+        else delete fm[alternate];
+      }
+    }
     fm.updated = new Date().toISOString();
-  });
+  }));
 }
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$)/u;

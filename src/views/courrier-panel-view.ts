@@ -373,8 +373,8 @@ export class CourrierPanelView extends ItemView {
     await removePieceJointe(this.app, file, path);
   }
 
-  async applyMarkAsSent(file: TFile, fm: CourrierFrontmatter, dates: { dateEnvoi?: string; dateRelance?: string } = {}): Promise<void> {
-    const result = await markSubmissionAsSent(this.app, file, fm, dates);
+  async applyMarkAsSent(file: TFile, _fm: CourrierFrontmatter, dates: { dateEnvoi?: string; dateRelance?: string } = {}): Promise<void> {
+    const result = await markSubmissionAsSent(this.app, file, dates);
     if (result.success) await this.render();
     else new Notice(result.message);
   }

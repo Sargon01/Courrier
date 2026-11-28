@@ -178,22 +178,27 @@ export function createFakeVault(entries = []) {
       syncMetadata(file);
     },
     async rename(entry, newPath) {
-      files.delete(entry.path);
-      removeFromParent(entry);
+      if (files.has(newPath)) throw new Error(`Le chemin existe déjà : ${newPath}`);
       const oldPath = entry.path;
-      entry.path = newPath;
-      entry.name = newPath.split("/").pop();
-      if (entry instanceof TFile) {
-        entry.basename = entry.name.replace(/\.[^.]+$/, "");
-        entry.extension = entry.name.split(".").pop();
-        metadataFrontmatter.delete(oldPath);
-        syncMetadata(entry);
+      const descendants = [...files.values()].filter(child => child === entry || child.path.startsWith(oldPath + "/"));
+      removeFromParent(entry);
+      for (const child of descendants) {
+        files.delete(child.path);
+        metadataFrontmatter.delete(child.path);
+        child.path = newPath + child.path.slice(oldPath.length);
+        child.name = child.path.split("/").pop();
+        files.set(child.path, child);
+        if (child instanceof TFile) {
+          child.basename = child.name.replace(/\.[^.]+$/, "");
+          child.extension = child.name.split(".").pop();
+          syncMetadata(child);
+        }
       }
-      files.set(newPath, entry);
       registerInParent(entry);
       await vaultBus.trigger("rename", entry, oldPath);
     },
     async delete(entry) {
+      if (entry instanceof TFolder) for (const child of [...entry.children]) await vault.delete(child);
       files.delete(entry.path);
       removeFromParent(entry);
       metadataFrontmatter.delete(entry.path);
@@ -205,6 +210,7 @@ export function createFakeVault(entries = []) {
      * (Lot 5, tests/docx-export.test.js). */
     async readBinary(file) {
       if (file.readBinaryShouldFail) throw new Error(`Lecture binaire impossible : ${file.path}`);
+      if (!file.binaryContent && file.extension === "md") return new TextEncoder().encode(file.content).buffer;
       if (!file.binaryContent) throw new Error(`Fichier binaire introuvable : ${file.path}`);
       return file.binaryContent;
     },

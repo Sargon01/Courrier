@@ -44,7 +44,7 @@ export const TEMPLATES: Record<TemplateKey, LetterTemplate> = {
  * eu de `modele` en dehors de ces 4 valeurs : cette restriction ne perd
  * donc aucun courrier légitime. */
 export function isKnownTemplateKey(value: unknown): value is TemplateKey {
-  return typeof value === "string" && value in TEMPLATES;
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(TEMPLATES, value);
 }
 
 /** Métadonnées d'affichage par champ — port fidèle de FIELD_META

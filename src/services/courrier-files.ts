@@ -1,4 +1,4 @@
-import { editorialLetterBody, submissionRecord } from "./editorial-packet.js";
+import { editorialLetterBody, readSubmissionRecord } from "./editorial-packet.js";
 import { stringifyYaml, TFile, TFolder, type App } from "obsidian";
 import { isKnownTemplateKey, TEMPLATES } from "../constants.js";
 import { extractBody, extractFrontmatter, extractRawBody, getSuiviField } from "../utils/frontmatter.js";
@@ -103,7 +103,7 @@ async function createSubmissionFolder(app: App, root: string, project: string, r
   const path = normalizeSafeVaultPath(`${root}/${name}`);
   const existing = app.vault.getAbstractFileByPath(path);
   if (existing && !forceNew) {
-    const record = existing instanceof TFolder ? submissionRecord(existing) : undefined;
+    const record = existing instanceof TFolder ? (await readSubmissionRecord(app, existing))?.file : undefined;
     return { success: false, message: "Une soumission existe déjà pour ce projet et ce destinataire.",
       ...(record ? { existingPath: record.path } : {}) };
   }

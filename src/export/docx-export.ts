@@ -1,3 +1,5 @@
+import { withSubmissionWrite } from "../utils/frontmatter.js";
+import { isArchivedPath, isSent, submissionDestination } from "../services/editorial-packet.js";
 import { Notice, TFile, type App } from "obsidian";
 import { TEMPLATES } from "../constants.js";
 import { extractBody, extractFrontmatter, getSuiviField } from "../utils/frontmatter.js";
@@ -265,19 +267,26 @@ export async function prepareCourrierDocx(app: App, settings: CourrierSettings, 
 
 export async function exportCourrierDocx(app: App, settings: CourrierSettings, file: TFile): Promise<ExportDocxResult> {
   try {
-    const { data, buffer } = await prepareCourrierDocx(app, settings, file);
-
-    const packagePathRaw = asString(data.fm.dossier_a_envoyer);
-    const packagePath = packagePathRaw ? normalizeSafeVaultPath(packagePathRaw) : "";
-    const folderPath = packagePath || (file.parent ? file.parent.path : "");
-    const projectName = asString(data.fm.projet);
-    const recipientName = asString(data.fm.destinataire_nom) || asString(data.fm.destinataire).split("\n")[0];
-    const exportBaseName = packagePath && projectName && recipientName
-      ? `Lettre - ${projectName} - ${recipientName}`
-      : file.basename;
-    const path = resolveExportPath(app, folderPath, exportBaseName, "docx");
-
-    await app.vault.createBinary(path, buffer);
+    const path = await withSubmissionWrite(file, async () => {
+      const { data, buffer } = await prepareCourrierDocx(app, settings, file);
+      const packagePathRaw = asString(data.fm.dossier_a_envoyer);
+      if (isArchivedPath(file.path) || (packagePathRaw && isSent(data.fm))) {
+        throw new Error("Ce dossier est archivé.");
+      }
+      const packagePath = data.fm.dossier_editorial
+        ? submissionDestination(app, file, data.fm)?.path
+        : packagePathRaw ? normalizeSafeVaultPath(packagePathRaw) : "";
+      if (packagePath === undefined || (packagePath && isArchivedPath(packagePath))) throw new Error("Le dossier à envoyer est indisponible.");
+      const folderPath = packagePath || (file.parent?.path ?? "");
+      const projectName = asString(data.fm.projet);
+      const recipientName = asString(data.fm.destinataire_nom) || asString(data.fm.destinataire).split("\n")[0];
+      const exportBaseName = packagePath && projectName && recipientName
+        ? `Lettre - ${projectName} - ${recipientName}`
+        : file.basename;
+      const destination = resolveExportPath(app, folderPath, exportBaseName, "docx");
+      await app.vault.createBinary(destination, buffer);
+      return destination;
+    });
 
     new Notice(`Courrier exporté en .docx : ${path}`);
     return { success: true, path };
