@@ -3,6 +3,9 @@ import { cleanLetterTypography } from "../utils/letter-typography.js";
 import { mmToTwips, resolvePageGeometry, resolveZonedGeometry } from "./layout-geometry.js";
 import { resolveEffectiveBodyLayout, resolveEffectiveLetterFont, splitFirstLineBlock } from "./layout-runtime.js";
 import type { DocxBuildData, DocxImage } from "../types.js";
+import { buildBodyParagraphBlocks, bulletLine, letterRuns, numberedLine, quoteLine } from "./letter-markdown.js";
+
+export { buildBodyParagraphBlocks } from "./letter-markdown.js";
 
 /** Échappement XML des 5 caractères réservés — port fidèle de la fonction
  * `escapeXml` locale à `buildDocxBuffer` (reference/main.js ligne 1311).
@@ -16,16 +19,6 @@ function escapeXml(str: string | null | undefined): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
-}
-
-/** Découpe un texte en blocs de paragraphe sur les lignes vides — port
- * fidèle de `buildBodyParagraphBlocks` (reference/main.js lignes
- * 1302-1306). */
-export function buildBodyParagraphBlocks(bodyRaw: string): string[] {
-  return bodyRaw
-    .split(/\n\s*\n/)
-    .map((block) => block.trim())
-    .filter((block) => block.length > 0);
 }
 
 /** XML d'une image déjà résolue (inline, taille fixe 1200000×600000 EMU
@@ -75,40 +68,17 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
   const marginDxa = data.marginDxa || "1417";
   const pageGeometry = resolvePageGeometry(layout, marginDxa);
   const pageSizeXml = `<w:pgSz w:w="${mmToTwips(pageGeometry.widthMm)}" w:h="${mmToTwips(pageGeometry.heightMm)}"/>`;
-  const pageMarginsXml = `<w:pgMar w:top="${mmToTwips(pageGeometry.topMm)}" w:right="${mmToTwips(pageGeometry.rightMm)}" w:bottom="${mmToTwips(pageGeometry.bottomMm)}" w:left="${mmToTwips(pageGeometry.leftMm)}" w:header="708" w:footer="708" w:gutter="0"/>`;
+  const identity = data.identityHeader;
+  const headerTopTwips = identity ? mmToTwips(4.5) : 708;
+  const topMargin = identity ? Math.max(pageGeometry.topMm, 14) : pageGeometry.topMm;
+  const pageMarginsXml = `<w:pgMar w:top="${mmToTwips(topMargin)}" w:right="${mmToTwips(pageGeometry.rightMm)}" w:bottom="${mmToTwips(pageGeometry.bottomMm)}" w:left="${mmToTwips(pageGeometry.leftMm)}" w:header="${headerTopTwips}" w:footer="708" w:gutter="0"/>`;
 
   const FONT_RUN = `<w:rFonts w:ascii="${fontName}" w:hAnsi="${fontName}" w:cs="${fontName}"/>`;
 
-  const linesToRuns = (text: string, baseBold = false): string => {
-    if (!text) return "";
-    const lines = text.split("\n");
-    let xml = "";
-    lines.forEach((line, i) => {
-      const parts = line.split(/(\*\*\*.*?\*\*\*|\*\*.*?\*\*|\*.*?\*|~~.*?~~|\[.*?\]\(.*?\))/g);
-      parts.forEach((part) => {
-        if (!part) return;
-        let bold = baseBold;
-        let italic = false;
-        let strike = false;
-        let t = part;
-        if (t.startsWith("***") && t.endsWith("***")) {
-          bold = true; italic = true; t = t.slice(3, -3);
-        } else if (t.startsWith("**") && t.endsWith("**")) {
-          bold = true; t = t.slice(2, -2);
-        } else if (t.startsWith("*") && t.endsWith("*")) {
-          italic = true; t = t.slice(1, -1);
-        } else if (t.startsWith("~~") && t.endsWith("~~")) {
-          strike = true; t = t.slice(2, -2);
-        } else {
-          const linkMatch = /^\[(.*?)\]\((.*?)\)$/.exec(t);
-          if (linkMatch) t = `${linkMatch[1]} (${linkMatch[2]})`;
-        }
-        xml += `<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/>${bold ? "<w:b/>" : ""}${italic ? "<w:i/>" : ""}${strike ? "<w:strike/>" : ""}</w:rPr><w:t xml:space="preserve">${escapeXml(t)}</w:t></w:r>`;
-      });
-      if (i < lines.length - 1) xml += `<w:r><w:br/></w:r>`;
-    });
-    return xml;
-  };
+  const linesToRuns = (text: string, baseBold = false, size: string | number = fontSize): string =>
+    letterRuns(text, true).map(run => run.text.split("\n").map(line => line
+      ? `<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${run.bold || baseBold ? "<w:b/>" : ""}${run.italic ? "<w:i/>" : ""}${run.strike ? "<w:strike/>" : ""}</w:rPr><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r>`
+      : "").join("<w:r><w:br/></w:r>")).join("");
 
   const jcVal = bodyLayout.align;
   const pPr = (spacingBefore = "0", extra = ""): string =>
@@ -130,29 +100,29 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
       if (headingMatch) {
         const level = headingMatch[1].length;
         const size = 32 - level * 2;
-        return `<w:p><w:pPr><w:spacing w:before="240" w:after="120"/><w:jc w:val="left"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(clean(headingMatch[2]))}</w:t></w:r></w:p>`;
+        return `<w:p><w:pPr><w:spacing w:before="240" w:after="120"/><w:jc w:val="left"/></w:pPr>${linesToRuns(clean(headingMatch[2]), true, size)}</w:p>`;
       }
-      if (/^(\s*)-\s/.exec(block)) {
+      if (bulletLine.test(block.split("\n", 1)[0])) {
         const listItems = block.split("\n").filter((l) => l.trim().length > 0);
         return listItems
           .map((line) => {
-            const match = /^(\s*)-\s(.*)/.exec(line);
+            const match = bulletLine.exec(line);
             if (!match) return `<w:p>${pPr("0", ALINEA)}${linesToRuns(clean(line), false)}</w:p>`;
             const spaces = match[1].length;
             const ilvl = Math.min(Math.floor(spaces / 2), 8);
             return `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="${mmToTwips(bodyLayout.paragraphGapMm)}" w:line="${style.lineSpacing}" w:lineRule="auto"/><w:jc w:val="${jcVal}"/></w:pPr>${linesToRuns(clean(match[2]), false)}</w:p>`;
           })
           .join("\n");
-      } else if (/^\d+\.\s/.exec(block)) {
-        const listItems = block.split("\n").map((l) => l.replace(/^\d+\.\s/, "").trim());
+      } else if (numberedLine.test(block.split("\n", 1)[0])) {
+        const listItems = block.split("\n").map(line => (numberedLine.exec(line)?.[1] ?? line).trim());
         return listItems
           .map(
             (item) =>
               `<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr><w:spacing w:after="${mmToTwips(bodyLayout.paragraphGapMm)}" w:line="${style.lineSpacing}" w:lineRule="auto"/><w:jc w:val="${jcVal}"/></w:pPr>${linesToRuns(clean(item), false)}</w:p>`
           )
           .join("\n");
-      } else if (block.startsWith("> ")) {
-        return `<w:p><w:pPr><w:pBdr><w:left w:val="single" w:sz="12" w:space="10" w:color="A0A0A0"/></w:pBdr><w:ind w:left="400"/><w:spacing w:before="120" w:after="120"/></w:pPr>${linesToRuns(clean(block.replace(/^>\s?/gm, "")), false)}</w:p>`;
+      } else if (block.startsWith(">")) {
+        return `<w:p><w:pPr><w:pBdr><w:left w:val="single" w:sz="12" w:space="10" w:color="A0A0A0"/></w:pBdr><w:ind w:left="400"/><w:spacing w:before="120" w:after="120"/></w:pPr>${linesToRuns(clean(block.replace(quoteLine, "")), false)}</w:p>`;
       } else {
         const paragraph = `<w:p>${pPr("0", ALINEA)}${linesToRuns(clean(block), false)}</w:p>`;
         return idx === 0 ? paragraph : bodyLayout.blankLineBetweenParagraphs ? `${emptyP("0")}\n${paragraph}` : paragraph;
@@ -253,6 +223,11 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
     docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${headerImageXml}${mentions ? `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(mentions.toUpperCase())}</w:t></w:r></w:p>` : ""}${zonedAddresses}${sousCouvert ? `<w:p>${pPr("120")}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">${escapeXml(profile.underCoverPrefix + sousCouvert)}</w:t></w:r></w:p>` : ""}${dateXml}${emptyP("480")}${modeEnvoi ? `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(modeEnvoi)}</w:t></w:r></w:p>` : ""}${objet && profile.defaultSubjectPrefix === null ? boldRunXml("", objet) : boldRunXml(profile.defaultSubjectPrefix ?? "", objet)}${boldRunXml(profile.referencePrefix, ref)}${boldRunXml(profile.attachmentsPrefix, pjImprimable)}${suiviPar ? `<w:p>${pPr()}<w:r><w:rPr>${FONT_RUN}<w:sz w:val="${fontSize}"/><w:szCs w:val="${fontSize}"/></w:rPr><w:t xml:space="preserve">${escapeXml(`${profile.handledByPrefix} ${suiviPar}`)}</w:t></w:r></w:p>` : ""}${emptyP("360")}${bodyXml}${emptyP("480")}${signatureXml}${sigImageXml}<w:sectPr>${pageSizeXml}${pageMarginsXml}</w:sectPr></w:body></w:document>`;
   }
 
+  const identityRef = identity ? '<w:headerReference w:type="default" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdPacketHeader"/>' : "";
+  const identityType = identity ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : "";
+  const identityRel = identity ? '<Relationship Id="rIdPacketHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : "";
+  docXml = docXml.replace("<w:sectPr>", `<w:sectPr>${identityRef}`);
+
   // Quirk de l'original conservé tel quel : la déduplication d'extension
   // compare `headerExt !== sigExt` où `sigExt` vaut toujours "png" par
   // défaut MÊME s'il n'y a AUCUNE image de signature — donc si seule une
@@ -260,9 +235,9 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
   // <Default Extension="png".../> est omise à tort (elle est traitée comme
   // un doublon d'une entrée "signature" qui n'existe pourtant pas). Voir
   // INVENTORY.md §8/§13 : reproduit intentionnellement, pas corrigé.
-  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${signatureImage ? `<Default Extension="${sigExt === "jpeg" ? "jpg" : "png"}" ContentType="image/${sigExt}"/>` : ""}${headerImage && headerExt !== sigExt ? `<Default Extension="${headerExt === "jpeg" ? "jpg" : "png"}" ContentType="image/${headerExt}"/>` : ""}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`;
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${signatureImage ? `<Default Extension="${sigExt === "jpeg" ? "jpg" : "png"}" ContentType="image/${sigExt}"/>` : ""}${headerImage && headerExt !== sigExt ? `<Default Extension="${headerExt === "jpeg" ? "jpg" : "png"}" ContentType="image/${headerExt}"/>` : ""}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>${identityType}</Types>`;
   const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
-  const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${signatureImage ? `<Relationship Id="rIdSigImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/signature.${sigExt === "jpeg" ? "jpg" : "png"}"/>` : ""}${headerImage ? `<Relationship Id="rIdHeaderImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/header.${headerExt === "jpeg" ? "jpg" : "png"}"/>` : ""}<Relationship Id="rIdNum" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>`;
+  const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${signatureImage ? `<Relationship Id="rIdSigImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/signature.${sigExt === "jpeg" ? "jpg" : "png"}"/>` : ""}${headerImage ? `<Relationship Id="rIdHeaderImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/header.${headerExt === "jpeg" ? "jpg" : "png"}"/>` : ""}<Relationship Id="rIdNum" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>${identityRel}</Relationships>`;
   const numberingXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="-"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/><w:lvlText w:val="o"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="1440" w:hanging="360"/></w:pPr></w:lvl><w:lvl w:ilvl="2"><w:numFmt w:val="bullet"/><w:lvlText w:val="▪"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="2160" w:hanging="360"/></w:pPr></w:lvl><w:lvl w:ilvl="3"><w:numFmt w:val="bullet"/><w:lvlText w:val="-"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="2880" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num></w:numbering>`;
 
   const zip = new MiniZip();
@@ -271,6 +246,9 @@ export function buildDocxBuffer(data: DocxBuildData): ArrayBuffer {
   zip.addFile("word/document.xml", docXml);
   zip.addFile("word/numbering.xml", numberingXml);
   zip.addFile("word/_rels/document.xml.rels", docRelsXml);
+  if (identity) {
+    zip.addFile("word/header1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/><w:color w:val="555555"/><w:sz w:val="16"/></w:rPr><w:t xml:space="preserve">${escapeXml(identity)}</w:t></w:r></w:p></w:hdr>`);
+  }
   if (signatureImage) zip.addFile(`word/media/signature.${sigExt === "jpeg" ? "jpg" : "png"}`, signatureImage.data);
   if (headerImage) zip.addFile(`word/media/header.${headerExt === "jpeg" ? "jpg" : "png"}`, headerImage.data);
   return zip.generate();

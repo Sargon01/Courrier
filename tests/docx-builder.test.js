@@ -383,3 +383,44 @@ test("docx-builder.ts : le module source ne référence aucune API Obsidian, Ele
   assert.ok(!/from\s+["']node:fs["']|require\(\s*["']fs["']\s*\)/.test(source), "aucun accès fs direct");
   assert.ok(!/child_process/.test(source), "aucune référence à child_process");
 });
+
+test("Markdown DOCX : styles combinés, échappements, listes, citation et sauts", () => {
+  const bodyRaw = [
+    String.raw`*italique* _penché_ **gras** __marqué__ ***double*** ___mixte___ ~~barré~~ fichier_test_v2 \_littéral\_ \*étoile\* <angle>.`,
+    "Nouvelle ligne.",
+    "",
+    "+ _puce_",
+    "",
+    "1) **premier**",
+    "",
+    ">_citation_",
+    "> suite",
+  ].join("\r\n");
+  const xml = decode(readMiniZip(buildDocxBuffer(baseData({ bodyRaw }))), "word/document.xml");
+  const styled = (marker, styles) => {
+    const run = xml.split("<w:r>").find(part => part.includes(`">${marker}</w:t>`));
+    assert.ok(run, marker);
+    for (const style of ["b", "i", "strike"]) assert.equal(run.includes(`<w:${style}/>`), styles.includes(style), marker);
+  };
+  for (const word of ["italique", "penché", "puce", "citation"]) styled(word, ["i"]);
+  for (const word of ["gras", "marqué", "premier"]) styled(word, ["b"]);
+  for (const word of ["double", "mixte"]) styled(word, ["b", "i"]);
+  styled("barré", ["strike"]);
+  assert.match(xml, /fichier_test_v2 _littéral_ \*étoile\* &lt;angle&gt;\.<\/w:t><\/w:r><w:r><w:br\/><\/w:r>/u);
+  assert.match(xml, /<w:numId w:val="1"\/>/u);
+  assert.match(xml, /<w:numId w:val="2"\/>/u);
+  assert.match(xml, /<w:pBdr>/u);
+});
+
+test("l’identité du dossier figure en texte littéral dans l’en-tête Word de la lettre", () => {
+  const identity = "Ariane & Noé · Sel <brume> {page} **";
+  const entries = readMiniZip(buildDocxBuffer(baseData({ identityHeader: identity })));
+  const header = decode(entries, "word/header1.xml");
+  assertWellFormedXml(header, "word/header1.xml");
+  assert.match(header, /Ariane &amp; Noé · Sel &lt;brume&gt; \{page\} \*\*/u);
+  const document = decode(entries, "word/document.xml");
+  assert.match(document, /<w:headerReference[^>]*r:id="rIdPacketHeader"/u);
+  assert.doesNotMatch(document, /Sel &lt;brume&gt;/u);
+  assert.match(decode(entries, "[Content_Types].xml"), /word\/header1\.xml/u);
+  assert.match(decode(entries, "word/_rels/document.xml.rels"), /relationships\/header" Target="header1\.xml"/u);
+});

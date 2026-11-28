@@ -228,6 +228,7 @@ export interface DocxImage {
  * c'est ce qui permet à ce moteur de rester testable sans aucune API
  * Obsidian (voir RECONSTRUCTION_PLAN.md, Lot 4). */
 export interface DocxBuildData {
+  identityHeader?: string;
   locale: LetterLocale;
   profile: LetterProfile;
   placeDateLine: string;

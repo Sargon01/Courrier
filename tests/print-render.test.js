@@ -274,3 +274,25 @@ test("buildPrintHtml : signature et en-tête peuvent coexister", () => {
   }));
   assert.equal((html.match(/<img/g) || []).length, 2);
 });
+
+test("Markdown imprimé : styles combinés, échappements, listes, citation et sauts", () => {
+  const bodyRaw = [
+    String.raw`*italique* _penché_ **gras** __marqué__ ***double*** ___mixte___ **fort _imbriqué_** ~~barré~~ fichier_test_v2 \_littéral\_ \*étoile\* <angle>.`,
+    "Nouvelle ligne.",
+    "",
+    "+ _puce_",
+    "* __autre puce__",
+    "",
+    "1) **premier**",
+    "2) _deuxième_",
+    "",
+    ">_citation_",
+    "> suite",
+  ].join("\r\n");
+  const html = buildPrintHtml(baseData({ bodyRaw }));
+  assert.ok(html.includes("<i>italique</i> <i>penché</i> <b>gras</b> <b>marqué</b> <b><i>double</i></b> <b><i>mixte</i></b> <b>fort </b><b><i>imbriqué</i></b> <strike>barré</strike>"));
+  assert.ok(html.includes("fichier_test_v2 _littéral_ *étoile* &lt;angle&gt;.<br>Nouvelle ligne."));
+  assert.ok(html.includes("<ul><li><i>puce</i></li><li><b>autre puce</b></li></ul>"));
+  assert.ok(html.includes("<ol><li><b>premier</b></li><li><i>deuxième</i></li></ol>"));
+  assert.ok(html.includes("<blockquote><i>citation</i><br>suite</blockquote>"));
+});

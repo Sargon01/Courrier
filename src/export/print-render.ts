@@ -1,4 +1,4 @@
-import { buildBodyParagraphBlocks } from "./docx-builder.js";
+import { buildBodyParagraphBlocks, bulletLine, letterRuns, numberedLine, quoteLine } from "./letter-markdown.js";
 import { cleanLetterTypography } from "../utils/letter-typography.js";
 import { resolvePageGeometry, resolveZonedGeometry } from "./layout-geometry.js";
 import { resolveEffectiveBodyLayout, splitFirstLineBlock } from "./layout-runtime.js";
@@ -20,20 +20,14 @@ function escapeHtml(str: string | null | undefined): string {
     .replace(/'/g, "&#39;");
 }
 
-/** Convertit les marqueurs Markdown inline (gras/italique/barré) en HTML,
- * sur un texte **déjà échappé** — port du comportement de
- * `exportCourrierPdf`, réordonné pour échapper d'abord (voir
- * `escapeHtml` ci-dessus) : aucun des caractères Markdown (`*`, `~`)
- * n'est affecté par l'échappement HTML, donc appliquer les deux dans cet
- * ordre est sûr et donne le même résultat visuel que l'original pour un
- * texte sans caractère HTML spécial. */
-function inlineMarkdownToHtml(escaped: string): string {
-  return escaped
-    .replace(/\*\*\*(.*?)\*\*\*/g, "<b><i>$1</i></b>")
-    .replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")
-    .replace(/\*(.*?)\*/g, "<i>$1</i>")
-    .replace(/~~(.*?)~~/g, "<strike>$1</strike>")
-    .replace(/\n/g, "<br>");
+function inlineMarkdownToHtml(text: string): string {
+  return letterRuns(text).map(run => {
+    let html = escapeHtml(run.text).replace(/\n/gu, "<br>");
+    if (run.italic) html = `<i>${html}</i>`;
+    if (run.bold) html = `<b>${html}</b>`;
+    if (run.strike) html = `<strike>${html}</strike>`;
+    return html;
+  }).join("");
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -55,7 +49,7 @@ function imageTag(image: DocxImage | null, className: string): string {
  * `DocxBuildData` (Lot 4/5, `prepareExportData` + images pré-résolues),
  * délibérément dupliqué comme type plutôt que réutilisé tel quel : garder
  * ce module strictement indépendant de `docx-builder.ts`/`types.ts` au-delà
- * de `buildBodyParagraphBlocks` (déjà exporté, réutilisé sans modification)
+ * du traitement Markdown partagé
  * et `DocxImage`/`TemplateStyle` (types déjà partagés). */
 export interface PrintRenderData {
   locale: LetterLocale;
@@ -97,31 +91,22 @@ function blockToHtml(block: string, alinea: boolean, justify: boolean): string {
   const headingMatch = /^(#{1,6})\s+(.*)/.exec(block);
   if (headingMatch) {
     const level = headingMatch[1].length;
-    return `<h${level}>${escapeHtml(headingMatch[2])}</h${level}>`;
+    return `<h${level}>${inlineMarkdownToHtml(headingMatch[2])}</h${level}>`;
   }
-  if (/^(\s*)-\s/.exec(block)) {
-    const items = block
-      .split("\n")
-      .filter((l) => l.trim().length > 0)
-      .map((l) => `<li>${inlineMarkdownToHtml(escapeHtml(l.replace(/^\s*-\s?/, "")))}</li>`)
-      .join("");
-    return `<ul>${items}</ul>`;
+  const lines = block.split("\n");
+  if (bulletLine.test(lines[0])) {
+    return `<ul>${lines.map(line => `<li>${inlineMarkdownToHtml(bulletLine.exec(line)?.[2] ?? line)}</li>`).join("")}</ul>`;
   }
-  if (/^\d+\.\s/.exec(block)) {
-    const items = block
-      .split("\n")
-      .map((l) => `<li>${inlineMarkdownToHtml(escapeHtml(l.replace(/^\d+\.\s/, "")))}</li>`)
-      .join("");
-    return `<ol>${items}</ol>`;
+  if (numberedLine.test(lines[0])) {
+    return `<ol>${lines.map(line => `<li>${inlineMarkdownToHtml(numberedLine.exec(line)?.[1] ?? line)}</li>`).join("")}</ol>`;
   }
-  if (block.startsWith("> ")) {
-    const quoted = block.replace(/^>\s?/gm, "");
-    return `<blockquote>${inlineMarkdownToHtml(escapeHtml(quoted))}</blockquote>`;
+  if (block.startsWith(">")) {
+    return `<blockquote>${inlineMarkdownToHtml(block.replace(quoteLine, ""))}</blockquote>`;
   }
   const classNames = ["courrier-print-p", justify ? "courrier-print-justify" : "courrier-print-left", alinea ? "courrier-print-alinea" : ""]
     .filter(Boolean)
     .join(" ");
-  return `<div class="${classNames}">${inlineMarkdownToHtml(escapeHtml(block))}</div>`;
+  return `<div class="${classNames}">${inlineMarkdownToHtml(block)}</div>`;
 }
 
 /** Génère le fragment HTML imprimable d'un courrier — remplace
@@ -203,26 +188,26 @@ export function buildPrintHtml(data: PrintRenderData): string {
       suiviPar ? `<div>${escapeHtml(profile.handledByPrefix)} ${escapeHtml(suiviPar)}</div>` : "",
     ].filter(Boolean).join("");
     const sections: Record<string, string> = {
-      sender: expediteur ? `<div>${inlineMarkdownToHtml(escapeHtml(expediteur))}</div>` : "",
+      sender: expediteur ? `<div>${inlineMarkdownToHtml(expediteur)}</div>` : "",
       date: placeDateLine ? `<div class="courrier-print-block-date">${escapeHtml(placeDateLine)}</div>` : "",
-      recipient: destinataire ? `<div>${inlineMarkdownToHtml(escapeHtml(destinataire))}</div>` : "",
+      recipient: destinataire ? `<div>${inlineMarkdownToHtml(destinataire)}</div>` : "",
       subject: subject ? `<div class="courrier-print-block-subject">${subject}</div>` : "",
       body: bodyHtml ? `<div class="courrier-print-body">${bodyHtml}</div>` : "",
-      signature: signature || sigImg ? `<div class="courrier-print-block-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div>` : "",
+      signature: signature || sigImg ? `<div class="courrier-print-block-signature">${inlineMarkdownToHtml(signature)}${sigImg}</div>` : "",
     };
     const sequenceHtml = layout.sequence.map((section) => sections[section]).filter(Boolean).map((section, index) => index === 0 ? section : `<div class="courrier-print-section-gap"></div>${section}`).join("");
     return `<div class="courrier-print-page courrier-print-block"${pageVariables}>${headerImg}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}${sequenceHtml}</div>`;
   }
 
   if (layout.family === "din5008") {
-    const din = `<div class="courrier-print-din-address">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div>` +
+    const din = `<div class="courrier-print-din-address">${inlineMarkdownToHtml(destinataire)}</div>` +
       `<div class="courrier-print-din-information">${ref ? `<div>${escapeHtml(profile.referencePrefix)} ${escapeHtml(ref)}</div>` : ""}${suiviPar ? `<div>${escapeHtml(profile.handledByPrefix)} ${escapeHtml(suiviPar)}</div>` : ""}<div>${escapeHtml(placeDateLine)}</div>${pjImprimable ? `<div>${escapeHtml(profile.attachmentsPrefix)} ${escapeHtml(pjImprimable)}</div>` : ""}</div>`;
-    return `<div class="courrier-print-page courrier-print-din"${pageVariables}>${headerImg}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}<div class="courrier-print-din-sender">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div>${din}<div class="courrier-print-din-flow">${sousCouvert ? `<div>${escapeHtml(profile.underCoverPrefix)}${escapeHtml(sousCouvert)}</div>` : ""}${modeEnvoi ? `<div>${escapeHtml(modeEnvoi)}</div>` : ""}${objet ? `<div class="courrier-print-din-subject"><strong>${escapeHtml(objet)}</strong></div>` : ""}<div class="courrier-print-body">${bodyHtml}</div><div class="courrier-print-din-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div></div></div>`;
+    return `<div class="courrier-print-page courrier-print-din"${pageVariables}>${headerImg}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}<div class="courrier-print-din-sender">${inlineMarkdownToHtml(expediteur)}</div>${din}<div class="courrier-print-din-flow">${sousCouvert ? `<div>${escapeHtml(profile.underCoverPrefix)}${escapeHtml(sousCouvert)}</div>` : ""}${modeEnvoi ? `<div>${escapeHtml(modeEnvoi)}</div>` : ""}${objet ? `<div class="courrier-print-din-subject"><strong>${escapeHtml(objet)}</strong></div>` : ""}<div class="courrier-print-body">${bodyHtml}</div><div class="courrier-print-din-signature">${inlineMarkdownToHtml(signature)}${sigImg}</div></div></div>`;
   }
 
   if (layout.family === "tr-official") {
     const institution = splitFirstLineBlock(expediteur);
-    return `<div class="courrier-print-page courrier-print-tr-official"${pageVariables}>${headerImg}${institution.firstLine ? `<div class="courrier-print-tr-header">${escapeHtml(institution.firstLine)}</div>` : ""}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}<div class="courrier-print-tr-metadata"><span>${ref ? `${escapeHtml(profile.referencePrefix)} ${escapeHtml(ref)}` : ""}</span><span>${escapeHtml(placeDateLine)}</span></div>${objet ? `<div class="courrier-print-tr-subject"><strong>${escapeHtml(profile.defaultSubjectPrefix ?? "")} ${escapeHtml(objet)}</strong></div>` : ""}${destinataire ? `<div class="courrier-print-tr-recipient">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div>` : ""}<div class="courrier-print-body">${bodyHtml}</div><div class="courrier-print-tr-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div>${institution.remainingLines ? `<div class="courrier-print-tr-footer"><div>${escapeHtml(institution.remainingLines)}</div></div>` : ""}</div>`;
+    return `<div class="courrier-print-page courrier-print-tr-official"${pageVariables}>${headerImg}${institution.firstLine ? `<div class="courrier-print-tr-header">${escapeHtml(institution.firstLine)}</div>` : ""}${mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : ""}<div class="courrier-print-tr-metadata"><span>${ref ? `${escapeHtml(profile.referencePrefix)} ${escapeHtml(ref)}` : ""}</span><span>${escapeHtml(placeDateLine)}</span></div>${objet ? `<div class="courrier-print-tr-subject"><strong>${escapeHtml(profile.defaultSubjectPrefix ?? "")} ${escapeHtml(objet)}</strong></div>` : ""}${destinataire ? `<div class="courrier-print-tr-recipient">${inlineMarkdownToHtml(destinataire)}</div>` : ""}<div class="courrier-print-body">${bodyHtml}</div><div class="courrier-print-tr-signature">${inlineMarkdownToHtml(signature)}${sigImg}</div>${institution.remainingLines ? `<div class="courrier-print-tr-footer"><div>${escapeHtml(institution.remainingLines)}</div></div>` : ""}</div>`;
   }
 
   return (
@@ -230,8 +215,8 @@ export function buildPrintHtml(data: PrintRenderData): string {
     headerImg +
     (mentions ? `<div class="courrier-print-mentions">${escapeHtml(mentions.toUpperCase())}</div>` : "") +
     (zonedGeometry
-      ? `<div class="courrier-print-zoned-addresses"><div class="courrier-print-zoned-exp courrier-print-exp">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div><div class="courrier-print-zoned-middle"></div><div class="courrier-print-zoned-dest courrier-print-dest">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div></div>`
-      : `<div class="courrier-print-exp">${inlineMarkdownToHtml(escapeHtml(expediteur))}</div><div class="courrier-print-dest">${inlineMarkdownToHtml(escapeHtml(destinataire))}</div><div class="courrier-print-clear"></div>`
+      ? `<div class="courrier-print-zoned-addresses"><div class="courrier-print-zoned-exp courrier-print-exp">${inlineMarkdownToHtml(expediteur)}</div><div class="courrier-print-zoned-middle"></div><div class="courrier-print-zoned-dest courrier-print-dest">${inlineMarkdownToHtml(destinataire)}</div></div>`
+      : `<div class="courrier-print-exp">${inlineMarkdownToHtml(expediteur)}</div><div class="courrier-print-dest">${inlineMarkdownToHtml(destinataire)}</div><div class="courrier-print-clear"></div>`
     ) +
     (sousCouvert ? `<div class="courrier-print-souscouvert">${escapeHtml(profile.underCoverPrefix)}${escapeHtml(sousCouvert)}</div>` : "") +
     `<div class="courrier-print-date">${escapeHtml(placeDateLine)}</div>` +
@@ -243,7 +228,7 @@ export function buildPrintHtml(data: PrintRenderData): string {
     (suiviPar ? `<div>${escapeHtml(profile.handledByPrefix)} ${escapeHtml(suiviPar)}</div>` : "") +
     `</div>` +
     `<div class="courrier-print-body">${bodyHtml}</div>` +
-    `<div class="courrier-print-signature">${inlineMarkdownToHtml(escapeHtml(signature))}${sigImg}</div>` +
+    `<div class="courrier-print-signature">${inlineMarkdownToHtml(signature)}${sigImg}</div>` +
     `</div>`
   );
 }
