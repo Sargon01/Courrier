@@ -401,6 +401,58 @@
   margin-bottom: 12px;
 }
 
+.courrier-registre-dashboard {
+  margin: 14px 0;
+}
+
+.courrier-registre-dashboard-title {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin-bottom: 8px;
+}
+
+.courrier-registre-dashboard-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.courrier-registre-dashboard-card {
+  flex: 1 1 130px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  box-shadow: none;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.courrier-registre-dashboard-card:hover,
+.courrier-registre-dashboard-card.is-active {
+  border-color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}
+
+.courrier-registre-dashboard-card.is-alert .courrier-registre-dashboard-value {
+  color: var(--text-error);
+}
+
+.courrier-registre-dashboard-value {
+  font-size: var(--font-ui-large);
+  font-weight: 700;
+}
+
+.courrier-registre-dashboard-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
 .courrier-registre-search {
   flex: 2;
   min-width: 200px;
