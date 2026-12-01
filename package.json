@@ -1,6 +1,6 @@
 {
   "name": "courrier",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Courrier plugin development",
   "main": "main.js",
   "scripts": {

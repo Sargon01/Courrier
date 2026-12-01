@@ -1,6 +1,11 @@
 # Changelog
 
-## [0.2.0] - Non publié
+## [0.2.1] - Non publié
+
+- Documentation en anglais et en français.
+- Description anglaise du manifeste pour l’annuaire communautaire d’Obsidian.
+
+## [0.2.0] - 2026-12-01
 
 ### Courriers et mise en page
 
