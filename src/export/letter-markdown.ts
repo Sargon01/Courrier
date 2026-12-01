@@ -43,9 +43,9 @@ export function letterRuns(markdown: string, linksAsText = false): LetterRun[] {
   const openers: Delimiter[] = [];
   let cursor = 0;
   const syntax = /\\(?:[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]|(?=\n))|\[[^\]\n]*\]\([^\n)]*\)|\*+|_+|~+/gu;
-  for (const match of text.matchAll(syntax)) {
+  for (let match = syntax.exec(text); match !== null; match = syntax.exec(text)) {
     const [raw] = match;
-    const index = match.index ?? cursor;
+    const index = match.index;
     tokens.push(text.slice(cursor, index));
     cursor = index + raw.length;
     if (raw.startsWith("\\")) {
