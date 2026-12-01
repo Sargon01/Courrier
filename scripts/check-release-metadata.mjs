@@ -16,6 +16,9 @@ expect(manifest.id === "courrier", "manifest.id doit être courrier");
 expect(manifest.name === "Courrier", "manifest.name doit être Courrier");
 expect(/^\d+\.\d+\.\d+$/.test(manifest.version), "manifest.version doit respecter SemVer");
 expect(manifest.version === pkg.version, "manifest.version et package.version doivent correspondre");
+if (process.env.RELEASE_TAG !== undefined) {
+  expect(process.env.RELEASE_TAG === manifest.version, "le tag doit correspondre exactement à manifest.version");
+}
 expect(manifest.version === "0.2.0", "manifest.version doit être 0.2.0");
 expect(manifest.minAppVersion === "1.13.0", "manifest.minAppVersion doit être 1.13.0");
 expect(versions[manifest.version] === manifest.minAppVersion, "versions.json doit déclarer la compatibilité de la version courante");
