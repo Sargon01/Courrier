@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.2] - Non publié
+
+- Remplacement de `String.matchAll()` par `RegExp.exec()` pour assurer la compatibilité ES2019 et supprimer les avertissements de typage du scanner Obsidian. Le rendu Markdown reste identique.
+
 ## [0.2.1] - Non publié
 
 - Documentation en anglais et en français.

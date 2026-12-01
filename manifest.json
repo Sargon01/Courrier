@@ -1,7 +1,7 @@
 {
   "id": "courrier",
   "name": "Courrier",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "minAppVersion": "1.13.0",
   "description": "Write, manage, track and export correspondence from Markdown notes, with letter templates, contacts and editorial submission workflows.",
   "author": "Halim Yalcin",
